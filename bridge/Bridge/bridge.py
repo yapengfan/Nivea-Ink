@@ -684,9 +684,14 @@ def main():
         p.error('pairing key must be 24-128 URL-safe characters')
     # Fail before starting the service if the Windows BLE runtime is missing.
     try:
-        from ble_transport import BleTransport
+        from ble_transport import BleTransport, TransportConfig
     except ImportError as exc:
         p.error(f'BLE dependencies unavailable: {exc}. Run setup.bat.')
+    # The H716 requires an encrypted bonded link. Pairing stays on unless the
+    # operator explicitly opts out for a legacy prototype device.
+    pairing = os.environ.get('NIVEA_BLE_PAIR', '1').strip().lower() not in ('0', 'false', 'no', 'off')
+    def transport_factory():
+        return BleTransport(TransportConfig(pair=pairing))
     server=ThreadingHTTPServer((str(args.bind) if args.bind else '127.0.0.1',args.port),handler(store,key))
     workers = []
     if args.demo:
@@ -708,7 +713,7 @@ def main():
             worker.start()
     import ble_publisher
     worker = threading.Thread(
-        target=ble_publisher.run, args=(store, STOP, now, device_usage_today, BleTransport), daemon=True
+        target=ble_publisher.run, args=(store, STOP, now, device_usage_today, transport_factory), daemon=True
     )
     workers.append(worker)
     worker.start()
@@ -722,6 +727,8 @@ def main():
             server.shutdown()
         threading.Thread(target=supervise,daemon=True).start()
     print(f'Nivea Bridge {VERSION} | {store.mode} | http://{server.server_address[0]}:{server.server_port}/',flush=True)
+    if not pairing:
+        print('BLE pairing disabled by NIVEA_BLE_PAIR; the current H716 requires an encrypted link.',flush=True)
     if args.lan: print('LAN enabled: trusted private network only; HTTP is not encrypted.',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass

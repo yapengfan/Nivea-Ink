@@ -6,4 +6,4 @@ winrt-Windows.Foundation.Collections==4!10.0.28000.2957
 winrt-Windows.Media==4!10.0.28000.2957
 winrt-Windows.Media.Control==4!10.0.28000.2957
 winrt-Windows.Storage.Streams==4!10.0.28000.2957
-bleak>=0.22.0
+bleak>=1.0,<4

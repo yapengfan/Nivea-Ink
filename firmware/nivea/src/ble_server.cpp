@@ -64,6 +64,7 @@ struct ConnectionEvent {
     uint16_t connHandle = 0;
     uint16_t mtu = 23;
     std::string peerAddr;
+    int dropHandle = -1;
 };
 
 ReassemblyState g_rx;
@@ -140,6 +141,13 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer *pServer, ble_gap_conn_desc *desc) override {
         // Request lower connection interval for snappy chunk transfers.
         pServer->updateConnParams(desc->conn_handle, 6, 12, 0, 200);
+        // A bonded peer is encrypted on reconnect; a first-time peer needs the
+        // security procedure before any GATT write is accepted.
+        if (!desc->sec_state.encrypted) {
+            const int rc = NimBLEDevice::startSecurity(desc->conn_handle);
+            Serial.printf("[BLE] Requested link security: handle=%u rc=%d\n",
+                          desc->conn_handle, rc);
+        }
         if (xSemaphoreTake(g_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
             g_rx.reset();
             g_completed.ready = false;
@@ -171,6 +179,25 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
 
     void onMTUChange(uint16_t MTU, ble_gap_conn_desc *desc) override {
         Serial.printf("[BLE] MTU updated: conn=%u mtu=%u\n", desc->conn_handle, MTU);
+    }
+
+    void onAuthenticationComplete(ble_gap_conn_desc *desc) override {
+        const bool encrypted = desc->sec_state.encrypted == 1;
+        const bool bonded = desc->sec_state.bonded == 1;
+        const bool authenticated = desc->sec_state.authenticated == 1;
+        Serial.printf(
+            "[BLE] Authentication complete: handle=%u encrypted=%d bonded=%d authenticated=%d key=%u\n",
+            desc->conn_handle, encrypted, bonded, authenticated,
+            static_cast<unsigned>(desc->sec_state.key_size));
+        if (!encrypted) {
+            // GATT flags alone reject the writes. Queue the termination on the
+            // app-side poll so the GAP callback does not re-enter the host stack.
+            Serial.printf("[BLE] Dropping unencrypted peer: handle=%u\n", desc->conn_handle);
+            if (g_mutex && xSemaphoreTake(g_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                g_connEvent.dropHandle = desc->conn_handle;
+                xSemaphoreGive(g_mutex);
+            }
+        }
     }
 };
 
@@ -322,21 +349,36 @@ void BleServer::begin(Delivery delivery) {
     NimBLEDevice::setMTU(517);
     NimBLEDevice::setPower(ESP_PWR_LVL_P9);
 
+    // LE Secure Connections with bonding and Just Works confirmation. The H716
+    // has no keyboard, so MITM (passkey / numeric comparison) cannot be used
+    // without adding a pairing UI; the link is still encrypted and the bond
+    // survives restarts. The Bridge performs the matching Windows pairing.
+    NimBLEDevice::setSecurityAuth(true, false, true);
+    NimBLEDevice::setSecurityIOCap(ESP_IO_CAP_NONE);
+    NimBLEDevice::setSecurityInitKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
+    NimBLEDevice::setSecurityRespKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
+
     g_server = NimBLEDevice::createServer();
     g_server->setCallbacks(&g_serverCallbacks);
     g_server->advertiseOnDisconnect(true);
 
     NimBLEService *service = g_server->createService(BlePoc::kServiceUuid);
 
+    // Require an encrypted link for every application payload. Notifications
+    // themselves are protected by the encrypted connection; the read value
+    // remains available to a bonded Bridge as the full-ACK fallback.
     g_rxChar = service->createCharacteristic(
-        BlePoc::kRxCharUuid, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+        BlePoc::kRxCharUuid,
+        NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR | NIMBLE_PROPERTY::WRITE_ENC);
     g_rxChar->setCallbacks(&g_rxCallbacks);
 
     g_ackChar = service->createCharacteristic(
-        BlePoc::kAckCharUuid, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::NOTIFY);
+        BlePoc::kAckCharUuid,
+        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::NOTIFY);
     g_ackChar->setValue("{\"status\":\"ready\"}");
 
-    g_requestChar = service->createCharacteristic(BlePoc::kRequestCharUuid, NIMBLE_PROPERTY::READ);
+    g_requestChar = service->createCharacteristic(
+        BlePoc::kRequestCharUuid, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC);
     g_requestChar->setValue("{}");
     service->start();
 
@@ -345,9 +387,9 @@ void BleServer::begin(Delivery delivery) {
     advertising->setScanResponse(true);
     advertising->start();
 
-    Serial.printf("[BLE] Advertising started. Name=%s Address=%s Service=%s\n",
+    Serial.printf("[BLE] Advertising started. Name=%s Address=%s Service=%s bonds=%d\n",
                   BlePoc::kDeviceName, NimBLEDevice::getAddress().toString().c_str(),
-                  BlePoc::kServiceUuid);
+                  BlePoc::kServiceUuid, NimBLEDevice::getNumBonds());
 }
 
 void BleServer::poll() {
@@ -355,11 +397,16 @@ void BleServer::poll() {
     ConnectionEvent connEvt{};
     PendingAck errAck{};
     CompletedMessage completed{};
+    int dropHandle = -1;
 
     if (xSemaphoreTake(g_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
         if (g_connEvent.changed) {
             connEvt = g_connEvent;
             g_connEvent.changed = false;
+        }
+        if (g_connEvent.dropHandle >= 0) {
+            dropHandle = g_connEvent.dropHandle;
+            g_connEvent.dropHandle = -1;
         }
         if (g_pendingAck.ready) {
             errAck = std::move(g_pendingAck);
@@ -385,6 +432,11 @@ void BleServer::poll() {
             Serial.printf("[BLE] Client disconnected: handle=%u addr=%s (re-advertising)\n",
                           connEvt.connHandle, connEvt.peerAddr.c_str());
         }
+    }
+
+    if (dropHandle >= 0 && g_server) {
+        Serial.printf("[BLE] Disconnecting unencrypted link: handle=%d\n", dropHandle);
+        g_server->disconnect(static_cast<uint16_t>(dropHandle));
     }
 
     if (errAck.ready) {

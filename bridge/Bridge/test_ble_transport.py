@@ -3,9 +3,9 @@ import json
 import unittest
 import zlib
 from types import SimpleNamespace
-from unittest.mock import patch
-from ble_transport.transport import BleTransport
-from ble_transport.protocol import HEADER_STRUCT, SERVICE_UUID
+from unittest.mock import AsyncMock, patch
+from ble_transport.transport import BleTransport, TransportConfig
+from ble_transport.protocol import BleConnectionError, HEADER_STRUCT, SERVICE_UUID
 
 class FakeClient:
     is_connected = True
@@ -31,12 +31,64 @@ class FakeClient:
             return json.dumps(dict(json.loads(self.ack), msgId=99)).encode()
         return self.ack
 
+
+class FakeDevice:
+    name = 'Nivea-Ink'
+    address = 'AA:BB:CC:DD:EE:FF'
+
+
+class PairingClient:
+    """Minimal BleakClient double that records the requested pairing mode."""
+
+    instances = []
+    fail_pair = False
+    deny_read = False
+
+    def __init__(self, device, *, pair=False, disconnected_callback=None, timeout=None):
+        self.device = device
+        self.pair_requested = pair
+        self.disconnected_callback = disconnected_callback
+        self.timeout = timeout
+        self.is_connected = False
+        self.mtu_size = 23
+        PairingClient.instances.append(self)
+
+    async def connect(self):
+        if self.pair_requested and PairingClient.fail_pair:
+            raise RuntimeError('Failure trying to pair with device!')
+        self.is_connected = True
+
+    async def start_notify(self, char, callback):
+        self.notify = (char, callback)
+
+    async def read_gatt_char(self, char):
+        if PairingClient.deny_read:
+            raise PermissionError('Insufficient Authentication')
+        return b'{"status":"ready"}'
+
+    async def stop_notify(self, char):
+        pass
+
+    async def disconnect(self):
+        self.is_connected = False
+
+
+def _transport(config=None):
+    tx = BleTransport(config)
+    tx._op_lock = asyncio.Lock()
+    tx._tx_lock = asyncio.Lock()
+    return tx
+
+
 class TransportTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        PairingClient.instances = []
+        PairingClient.fail_pair = False
+        PairingClient.deny_read = False
+
     async def test_small_mtu_frames_and_ack(self):
         payload = b'{"type":"test","data":"hello"}'
-        tx = BleTransport()
-        tx._op_lock = asyncio.Lock()
-        tx._tx_lock = asyncio.Lock()
+        tx = _transport()
         client = FakeClient(tx)
         tx._client = client
         result = await tx._send_async(payload, 2)
@@ -46,9 +98,7 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(b''.join(frame[HEADER_STRUCT.size:] for frame in client.frames), payload)
 
     async def test_short_notification_recovers_full_ack_and_ignores_stale_value(self):
-        tx = BleTransport()
-        tx._op_lock = asyncio.Lock()
-        tx._tx_lock = asyncio.Lock()
+        tx = _transport()
         client = FakeClient(tx, truncate_ack=True)
         tx._client = client
         payload = b'{"type":"test"}'
@@ -72,6 +122,86 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
 
         with patch('ble_transport.transport.BleakScanner.find_device_by_filter', find_device):
             self.assertEqual((await BleTransport()._find_target_device(1)).address, 'A1')
+
+    async def test_connect_pairs_and_reports_encrypted_link(self):
+        tx = _transport()
+        with patch.object(tx, '_find_target_device', AsyncMock(return_value=FakeDevice())), \
+             patch('ble_transport.transport.BleakClient', PairingClient):
+            status = await tx._connect_locked()
+
+        self.assertTrue(status.connected)
+        self.assertEqual(status.pairing, 'paired')
+        self.assertEqual(len(PairingClient.instances), 1)
+        self.assertTrue(PairingClient.instances[0].pair_requested)
+        self.assertEqual(PairingClient.instances[0].notify[0], tx.config.ack_char_uuid)
+
+    async def test_pairing_failure_falls_back_to_unpaired_once(self):
+        PairingClient.fail_pair = True
+        tx = _transport()
+        with patch.object(tx, '_find_target_device', AsyncMock(return_value=FakeDevice())), \
+             patch('ble_transport.transport.BleakClient', PairingClient):
+            with self.assertLogs('ble_transport.transport', level='WARNING'):
+                status = await tx._connect_locked()
+
+        self.assertTrue(status.connected)
+        self.assertEqual(status.pairing, 'unpaired')
+        self.assertEqual([c.pair_requested for c in PairingClient.instances], [True, False])
+
+    async def test_pairing_can_be_disabled_for_legacy_devices(self):
+        tx = _transport(TransportConfig(pair=False))
+        with patch.object(tx, '_find_target_device', AsyncMock(return_value=FakeDevice())), \
+             patch('ble_transport.transport.BleakClient', PairingClient):
+            status = await tx._connect_locked()
+
+        self.assertEqual(status.pairing, 'disabled')
+        self.assertFalse(PairingClient.instances[0].pair_requested)
+
+    async def test_bleak_without_pairing_support_is_reported_not_fatal(self):
+        with patch('ble_transport.transport._bleak_supports_pairing', return_value=False):
+            tx = _transport()
+        with patch.object(tx, '_find_target_device', AsyncMock(return_value=FakeDevice())), \
+             patch('ble_transport.transport.BleakClient', PairingClient):
+            status = await tx._connect_locked()
+
+        self.assertTrue(status.connected)
+        self.assertEqual(status.pairing, 'unsupported')
+        self.assertFalse(PairingClient.instances[0].pair_requested)
+
+    async def test_security_error_on_write_explains_required_pairing(self):
+        class RejectingClient(FakeClient):
+            async def write_gatt_char(self, char, data, response):
+                raise PermissionError('Insufficient Authentication')
+
+        tx = _transport()
+        tx._client = RejectingClient(tx)
+        with self.assertRaises(BleConnectionError) as raised:
+            await tx._send_async(b'{"type":"test"}', 1)
+        message = str(raised.exception)
+        self.assertIn('encrypted bonded link', message)
+        self.assertIn('Windows Bluetooth settings', message)
+
+    async def test_unpaired_link_is_rejected_before_first_send(self):
+        PairingClient.deny_read = True
+        tx = _transport(TransportConfig(encryption_timeout=0.2, allow_unpaired_fallback=False))
+        with patch.object(tx, '_find_target_device', AsyncMock(return_value=FakeDevice())), \
+             patch('ble_transport.transport.BleakClient', PairingClient):
+            with self.assertRaises(BleConnectionError) as raised:
+                await tx._connect_locked()
+
+        self.assertIn('encrypted bonded link', str(raised.exception))
+
+    async def test_failed_unpaired_fallback_reports_bond_guidance(self):
+        PairingClient.deny_read = True
+        tx = _transport(TransportConfig(encryption_timeout=0.2))
+        with patch.object(tx, '_find_target_device', AsyncMock(return_value=FakeDevice())), \
+             patch('ble_transport.transport.BleakClient', PairingClient):
+            with self.assertLogs('ble_transport.transport', level='WARNING'):
+                with self.assertRaises(BleConnectionError) as raised:
+                    await tx._connect_locked()
+
+        message = str(raised.exception)
+        self.assertIn('unpaired fallback also failed', message)
+        self.assertIn('Windows Bluetooth settings', message)
 
 
 if __name__ == '__main__':

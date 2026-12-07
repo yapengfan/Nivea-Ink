@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from enum import Enum
+import inspect
 import logging
 import threading
 import time
@@ -15,6 +16,7 @@ from .protocol import (
     ACK_CHAR_UUID,
     DEFAULT_DEVICE_NAME,
     HEADER_SIZE,
+    REQUEST_CHAR_UUID,
     RX_CHAR_UUID,
     SERVICE_UUID,
     AckResult,
@@ -29,6 +31,30 @@ from .protocol import (
 )
 
 logger = logging.getLogger(__name__)
+
+PAIRING_KEYS = ("pair", "auth", "encrypt", "insufficient", "protect")
+
+
+def _bleak_supports_pairing() -> bool:
+    """Bleak 1.0+ pairs through the BleakClient constructor argument."""
+    try:
+        parameters = inspect.signature(BleakClient.__init__).parameters
+    except (TypeError, ValueError):
+        return False
+    return "pair" in parameters
+
+
+def _is_security_error(exc: BaseException) -> bool:
+    text = f"{type(exc).__name__}: {exc}".lower()
+    return any(key in text for key in PAIRING_KEYS)
+
+
+def _security_hint(exc: BaseException) -> str:
+    return (
+        f"{exc}. The H716 requires an encrypted bonded link. Remove any stale "
+        "Nivea-Ink entry in Windows Bluetooth settings, then retry so the Bridge "
+        "can pair again."
+    )
 
 
 class ConnectionState(str, Enum):
@@ -45,6 +71,7 @@ class TransportConfig:
     service_uuid: str = SERVICE_UUID
     rx_char_uuid: str = RX_CHAR_UUID
     ack_char_uuid: str = ACK_CHAR_UUID
+    request_char_uuid: str = REQUEST_CHAR_UUID
     device_name: str | None = DEFAULT_DEVICE_NAME
     device_address: str | None = None
     scan_timeout: float = 10.0
@@ -53,6 +80,11 @@ class TransportConfig:
     ack_timeout: float = 10.0
     chunk_size: int = 200
     auto_reconnect: bool = True
+    # Pair through Windows before the GATT session. The H716 requires an
+    # encrypted link, so pairing is on by default.
+    pair: bool = True
+    allow_unpaired_fallback: bool = True
+    encryption_timeout: float = 3.0
     reconnect_backoff_initial: float = 1.0
     reconnect_backoff_max: float = 30.0
     start_msg_id: int = 1
@@ -70,6 +102,8 @@ class ConnectionStatus:
     last_ack_at: float | None
     reconnect_attempts: int
     messages_sent: int
+    # paired / unpaired / disabled / unsupported / unknown
+    pairing: str = "unknown"
 
 
 class BleTransport:
@@ -84,6 +118,7 @@ class BleTransport:
         self.config = config or TransportConfig()
         self._on_status_change = on_status_change
         self._msg_ids = MsgIdGenerator(self.config.start_msg_id)
+        self._pair_supported = _bleak_supports_pairing()
 
         self._status_lock = threading.Lock()
         self._status = ConnectionStatus(
@@ -97,6 +132,7 @@ class BleTransport:
             last_ack_at=None,
             reconnect_attempts=0,
             messages_sent=0,
+            pairing="unknown",
         )
 
         self._loop_lock = threading.Lock()
@@ -138,7 +174,7 @@ class BleTransport:
         import json
         if self._client is None or not self._client.is_connected:
             raise BleConnectionError("BLE transport is not connected")
-        raw = await self._client.read_gatt_char("4e495645-4100-4000-8000-000000000004")
+        raw = await self._client.read_gatt_char(self.config.request_char_uuid)
         return json.loads(bytes(raw).decode("utf-8"))
 
     def disconnect(self) -> None:
@@ -270,6 +306,7 @@ class BleTransport:
                 last_ack_at=changes.get("last_ack_at", current.last_ack_at),
                 reconnect_attempts=changes.get("reconnect_attempts", current.reconnect_attempts),
                 messages_sent=changes.get("messages_sent", current.messages_sent),
+                pairing=changes.get("pairing", current.pairing),
             )
             self._status = updated
         if callback is not None:
@@ -350,6 +387,8 @@ class BleTransport:
         conn_timeout = self.config.connect_timeout if timeout is None else timeout
 
         self._update_status(state=ConnectionState.SCANNING, connected=False, last_error=None)
+        client = None
+        pairing = self._initial_pairing_state()
         try:
             device = await self._find_target_device(scan_timeout)
             self._update_status(
@@ -357,19 +396,15 @@ class BleTransport:
                 device_name=device.name or self.config.device_name,
                 device_address=device.address,
             )
-
-            client = BleakClient(
-                device,
-                disconnected_callback=self._on_ble_disconnected,
-                timeout=conn_timeout,
-            )
-            await client.connect()
-            await client.start_notify(self.config.ack_char_uuid, self._on_ack_notification)
+            client, pairing = await self._open_client(device, conn_timeout)
         except Exception as exc:
-            await self._safe_cleanup_client(locals().get("client"))
+            await self._safe_cleanup_client(client)
+            if pairing == "unknown":
+                pairing = self.connection_status.pairing
             self._update_status(
                 state=ConnectionState.DISCONNECTED,
                 connected=False,
+                pairing=pairing,
                 last_error=str(exc),
             )
             if isinstance(exc, BleTransportError):
@@ -387,7 +422,80 @@ class BleTransport:
             last_error=None,
             last_connected_at=time.time(),
             reconnect_attempts=0,
+            pairing=pairing,
         )
+
+    def _initial_pairing_state(self) -> str:
+        if not self.config.pair:
+            return "disabled"
+        if not self._pair_supported:
+            return "unsupported"
+        return "unknown"
+
+    async def _open_client(self, device, conn_timeout: float) -> tuple[BleakClient, str]:
+        """Connect with Windows pairing first, then fall back once if pairing fails."""
+        want_pair = self.config.pair and self._pair_supported
+        pairing = "paired" if want_pair else self._initial_pairing_state()
+        try:
+            return await self._connect_client(device, conn_timeout, pair=want_pair), pairing
+        except Exception as exc:
+            if not want_pair or not self.config.allow_unpaired_fallback:
+                raise
+            if not _is_security_error(exc):
+                raise
+            logger.warning(
+                "BLE pairing with %s failed (%s); retrying without pairing",
+                getattr(device, "address", "?"),
+                exc,
+            )
+            self._update_status(pairing="unpaired", last_error=str(exc))
+            try:
+                client = await self._connect_client(device, conn_timeout, pair=False)
+            except Exception as fallback:
+                raise BleConnectionError(
+                    f"BLE pairing failed ({exc}); the unpaired fallback also failed ({fallback}). "
+                    "Check the H716 bond and remove a stale Nivea-Ink entry in Windows Bluetooth settings."
+                ) from fallback
+            return client, "unpaired"
+
+    async def _connect_client(self, device, conn_timeout: float, *, pair: bool) -> BleakClient:
+        kwargs: dict[str, Any] = {
+            "disconnected_callback": self._on_ble_disconnected,
+            "timeout": conn_timeout,
+        }
+        if pair:
+            kwargs["pair"] = True
+        client = BleakClient(device, **kwargs)
+        try:
+            await client.connect()
+            await client.start_notify(self.config.ack_char_uuid, self._on_ack_notification)
+            if self.config.pair:
+                await self._await_encrypted_link(client)
+        except Exception:
+            await self._safe_cleanup_client(client)
+            raise
+        return client
+
+    async def _await_encrypted_link(self, client: BleakClient) -> None:
+        """Probe a READ_ENC characteristic so the first send sees an encrypted link."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.config.encryption_timeout
+        last: Exception | None = None
+        while True:
+            remaining = max(0.2, min(2.0, deadline - loop.time()))
+            try:
+                await asyncio.wait_for(
+                    client.read_gatt_char(self.config.ack_char_uuid), timeout=remaining
+                )
+                return
+            except Exception as exc:
+                last = exc
+                if loop.time() >= deadline:
+                    break
+                await asyncio.sleep(0.1)
+        if last is not None and _is_security_error(last):
+            raise BleConnectionError(_security_hint(last)) from last
+        raise BleConnectionError(f"BLE link is not encrypted: {last}") from last
 
     async def _safe_cleanup_client(self, client: BleakClient | None) -> None:
         if client is None:
@@ -526,6 +634,8 @@ class BleTransport:
             except Exception as exc:
                 if not client.is_connected:
                     raise BleConnectionError("BLE disconnected while waiting for ACK") from exc
+                if _is_security_error(exc):
+                    raise BleConnectionError(_security_hint(exc)) from exc
                 logger.debug("GATT ACK read failed", exc_info=True)
                 continue
             try:
@@ -571,6 +681,10 @@ class BleTransport:
                             f"BLE write timed out for msgId={msg_id} after {self.config.write_timeout:.1f}s"
                         ) from exc
                     except Exception as exc:
+                        if _is_security_error(exc):
+                            raise BleConnectionError(
+                                f"BLE write failed for msgId={msg_id}: {_security_hint(exc)}"
+                            ) from exc
                         raise BleConnectionError(f"BLE write failed for msgId={msg_id}: {exc}") from exc
 
                 ack = await self._wait_for_ack(client, msg_id, ack_future, ack_timeout)

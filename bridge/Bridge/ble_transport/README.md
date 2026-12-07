@@ -38,12 +38,26 @@ tx.close()
 
 ## 主要接口
 
-- `connect(timeout=None) -> ConnectionStatus`：按 Service UUID 扫描 H716、建连并订阅 ACK Notify。
+- `connect(timeout=None) -> ConnectionStatus`：按 Service UUID 扫描 H716、建立加密链路并订阅 ACK Notify。
 - `disconnect() -> None`：主动断开并暂停自动重连。
 - `reconnect(timeout=None) -> ConnectionStatus`：强制重新建立 BLE 连接。
 - `send(payload, timeout=None) -> AckResult`：线程安全发送 `dict` / `list` / JSON `str` / `bytes`，按 MTU 分包并等待对应 `msgId` 的 ACK（含 CRC32 与超时校验）。
-- `connection_status -> ConnectionStatus`：只读连接状态快照（`state`、`connected`、`device_name`、`device_address`、`mtu_size`、`last_error`、`reconnect_attempts`、`messages_sent` 等）。
+- `connection_status -> ConnectionStatus`：只读连接状态快照（`state`、`connected`、`device_name`、`device_address`、`mtu_size`、`pairing`、`last_error`、`reconnect_attempts`、`messages_sent` 等）。
 - `close() -> None`：断开连接并停止后台 `asyncio` 事件循环线程，适合长期驻留进程退出清理。
+
+## Windows 配对与加密
+
+H716 固件要求加密链路：写入特征带 `WRITE_ENC`，ACK 与日历请求特征带 `READ_ENC`。Windows 侧默认在建立 GATT 会话前调用 Bleak 1.0+（已在 3.1 验证）的系统配对（`BleakClient(..., pair=True)`），使用 LE Secure Connections Just Works 并保存 bond。`ConnectionStatus.pairing` 取值：
+
+| 值 | 含义 |
+| --- | --- |
+| `paired` | 系统配对成功，链路按 bond 加密 |
+| `unpaired` | 配对被拒绝后仅回退一次非加密连接；正式固件会拒绝数据写入 |
+| `disabled` | `TransportConfig(pair=False)`，用于旧原型设备 |
+| `unsupported` | 当前 Bleak 版本不支持构造参数配对 |
+| `unknown` | 尚未完成一次连接 |
+
+Bridge 启动时可用环境变量 `NIVEA_BLE_PAIR=0` 关闭系统配对，仅用于兼容旧原型设备。若固件重刷或擦除后 Windows 保留过期 bond，请在“设置 → 蓝牙和其他设备”中移除 `Nivea-Ink` 后重试，Bridge 会重新配对。配对失败时 `send()` 会给出同一条恢复提示。
 
 ## 正式 Bridge 集成
 
