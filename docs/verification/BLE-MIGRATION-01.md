@@ -15,4 +15,4 @@ Windows Bridge 和候选固件请使用同一迁移分支。正式广播名为 `
 
 使用现有配置从 `bridge/Bridge/Start-NiveaBridge.cmd` 启动。原 LAN 配置默认走本地诊断端口，旧版可信 WLAN 监听只在显式设置 `lanDiagnostics: true` 时启用。依赖安装完成后可用 `Start-NiveaBridge.cmd -CheckOnly` 核对启动配置和 Python BLE 依赖。
 
-现场首轮用单台 H716 和演示样例验证。候选固件已通过本地编译，真实蓝牙连接、屏幕刷新和断线重连仍需要同一台 Windows 电脑与 H716 联调确认。当前 GATT 未启用蓝牙配对加密，展示使用样例数据。
+现场首轮用单台 H716 和演示样例验证。候选固件已通过本地编译，真实蓝牙连接、屏幕刷新和断线重连仍需要同一台 Windows 电脑与 H716 联调确认。GATT 的配对与加密已在 [BLE-FINALIZATION-01](BLE-FINALIZATION-01.md) 中补齐。
