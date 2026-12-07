@@ -20,6 +20,7 @@
 - BLE 专项：`python -m unittest test_ble_transport test_ble_publisher`，12 项通过，覆盖配对成功、配对失败回退、关闭配对、Bleak 不支持配对、未加密链路拒绝、短 MTU 分包、短 ACK 通知恢复和安全错误提示。
 - Bridge 全量：`python -m unittest discover -p "test_*.py"`（设置 `NIVEA_RECEIVER_TEST_EXE` 为本轮构建的 `receiver.exe`），130 项中 128 项通过、1 项跳过；`test_github.test_wire_projection_old_and_new` 需要仓库未包含的 `NIVEA_LEGACY_RECEIVER_EXE`，保持原状。
 - H716 构建：`./firmware/Build-H716.ps1 -Output ./outputs/BLE-FINALIZATION-01` 成功，PlatformIO `espressif32@6.12.0`、`nivea-h716`。
+- H716 主机回归：`firmware/nivea/checks/host.cmd outputs/host-check` 通过，覆盖 13 条路由/帧、手势与触摸、图像与字体、RTC 和数据失效路径，确认 UI、字体与采集投影未被 BLE 改动影响。
 
 ## 候选 BIN
 
