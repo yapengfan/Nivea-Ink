@@ -81,13 +81,18 @@ class ProductionTransport:
         self.is_connected = False
         self.sent = []
         self.closed = False
-        self.connection_status = SimpleNamespace(pairing='paired', mtu_size=517)
+        self.generation = 1
+        self.connection_status = SimpleNamespace(pairing='paired', mtu_size=517,
+                                                generation=self.generation)
         self.fail_types = set()
         self.connects = 0
 
     def connect(self):
         self.connects += 1
+        self.generation += 1
         self.is_connected = True
+        self.connection_status = SimpleNamespace(pairing='paired', mtu_size=517,
+                                                generation=self.generation)
 
     def read_calendar_request(self):
         return {'first': 20000, 'day': 20001, 'offset': 0}
@@ -145,6 +150,16 @@ class ProductionPublisherTest(unittest.TestCase):
         kinds = [message['type'] for message in tx.sent]
         self.assertEqual(len(kinds), 9)
         self.assertEqual(tx.connects, 2)
+
+    def test_generation_change_forces_resend_without_disconnect(self):
+        store, tx, publisher = self.make()
+        publisher.publish_once()
+        tx.sent.clear()
+        tx.connection_status = SimpleNamespace(pairing='paired', mtu_size=517,
+                                               generation=tx.connection_status.generation + 1)
+        publisher.publish_once()
+        self.assertEqual(len(tx.sent), 9)
+        self.assertEqual(tx.connects, 1)
 
     def test_failed_send_is_retried_next_round(self):
         store, tx, publisher = self.make()

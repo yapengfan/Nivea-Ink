@@ -228,6 +228,8 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(first_status.connected)
         self.assertTrue(second_status.connected)
+        self.assertEqual(first_status.generation, 1)
+        self.assertEqual(second_status.generation, 2)
         self.assertEqual(first, {'first': 20000, 'day': 20001, 'offset': 0})
         self.assertEqual(second, first)
         self.assertEqual(len(PairingClient.instances), 2)

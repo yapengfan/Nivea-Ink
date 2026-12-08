@@ -38,7 +38,7 @@ Publisher 直接消费现有 `Store`，不复制、不改写数据包：
 ## 3. Publisher 行为
 
 - 自动发现 H716、使用现有 Windows Bond，检查 `pairing` 状态（`paired`/`unpaired`）。
-- 断线自动重连；重连成功后**强制补发当前全部最新快照**。
+- 断线自动重连；重连成功后**强制补发当前全部最新快照**，包括自动重连在两次发布轮询之间完成的情况（传输层连接代次 `generation` 变化会触发补发）。
 - 连接期间只发送内容发生变化的 payload（按类型 + JSON 摘要）；无变化不重复发送。
 - 每次发送使用现有 BLE Transport：分包、CRC32、ACK、超时；失败不标记为已发送，下一轮重试。
 - 日志包含连接状态、pairing/MTU、每个发送包的类型/状态/`updatedAt`，以及连接、发送、日历范围错误。
@@ -73,9 +73,9 @@ Publisher 直接消费现有 `Store`，不复制、不改写数据包：
 | 套件 | 结果 |
 | --- | --- |
 | `test_ble_transport` | 16/16 通过 |
-| `test_ble_publisher` | 7/7 通过（七类发布、去重、变更发送、断线重发、失败重试） |
+| `test_ble_publisher` | 8/8 通过（七类发布、去重、变更发送、断线/代次重发、失败重试） |
 | `test_ble_production` | 5/5 通过（BLE loopback、拒绝 LAN、HTTP 回退、非法模式） |
-| Bridge 完整 Python | 146 项：144 通过、1 跳过、1 个既有外部依赖错误（`NIVEA_LEGACY_RECEIVER_EXE` 未提供） |
+| Bridge 完整 Python | 147 项：145 通过、1 跳过、1 个既有外部依赖错误（`NIVEA_LEGACY_RECEIVER_EXE` 未提供） |
 | 真实数据源验证 | 七类全部到达 Publisher；PASS |
 
 未发现重复发布或重复采集：Publisher 每轮按类型去重，采集线程只在启动时各创建一次。

@@ -105,6 +105,9 @@ class ConnectionStatus:
     messages_sent: int
     # paired / unpaired / disabled / unsupported / unknown
     pairing: str = "unknown"
+    # Incremented after every successful connection; lets publishers notice an
+    # auto-reconnect that completed between two publish polls.
+    generation: int = 0
 
 
 class BleTransport:
@@ -120,6 +123,7 @@ class BleTransport:
         self._on_status_change = on_status_change
         self._msg_ids = MsgIdGenerator(self.config.start_msg_id)
         self._pair_supported = _bleak_supports_pairing()
+        self._connection_generation = 0
 
         self._status_lock = threading.Lock()
         self._status = ConnectionStatus(
@@ -134,6 +138,7 @@ class BleTransport:
             reconnect_attempts=0,
             messages_sent=0,
             pairing="unknown",
+            generation=0,
         )
 
         self._loop_lock = threading.Lock()
@@ -307,6 +312,7 @@ class BleTransport:
                 reconnect_attempts=changes.get("reconnect_attempts", current.reconnect_attempts),
                 messages_sent=changes.get("messages_sent", current.messages_sent),
                 pairing=changes.get("pairing", current.pairing),
+                generation=changes.get("generation", current.generation),
             )
             self._status = updated
         if callback is not None:
@@ -413,6 +419,7 @@ class BleTransport:
 
         self._client = client
         mtu = int(getattr(client, "mtu_size", 23) or 23)
+        self._connection_generation += 1
         return self._update_status(
             state=ConnectionState.CONNECTED,
             connected=True,
@@ -423,6 +430,7 @@ class BleTransport:
             last_connected_at=time.time(),
             reconnect_attempts=0,
             pairing=pairing,
+            generation=self._connection_generation,
         )
 
     def _initial_pairing_state(self) -> str:

@@ -33,6 +33,7 @@ class Publisher:
         self._meta = {}
         self._force = True
         self._connected = False
+        self._generation = None
         if getattr(store, 'mode', 'live') != 'live':
             log.warning('BLE publisher is running in %s mode; payloads are not production live data',
                         store.mode)
@@ -146,6 +147,19 @@ class Publisher:
                 log.warning('BLE link is unpaired; the H716 requires an encrypted bonded link')
             self._force = True
             self._connected = True
+
+        try:
+            generation = self.transport.connection_status.generation
+        except Exception:
+            generation = None
+        if generation is not None:
+            if self._generation is None:
+                self._generation = generation
+            elif generation != self._generation:
+                log.info('BLE reconnected: generation=%s; resending latest snapshots',
+                         generation)
+                self._force = True
+                self._generation = generation
 
         messages = self.messages()
         force = self._force
