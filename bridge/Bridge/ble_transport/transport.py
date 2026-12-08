@@ -28,6 +28,7 @@ from .protocol import (
     encode_json_payload,
     pack_chunks,
     parse_ack,
+    parse_calendar_request,
 )
 
 logger = logging.getLogger(__name__)
@@ -171,11 +172,10 @@ class BleTransport:
         return self._run(self._read_calendar_request(), timeout=10.0)
 
     async def _read_calendar_request(self):
-        import json
         if self._client is None or not self._client.is_connected:
             raise BleConnectionError("BLE transport is not connected")
         raw = await self._client.read_gatt_char(self.config.request_char_uuid)
-        return json.loads(bytes(raw).decode("utf-8"))
+        return parse_calendar_request(bytes(raw))
 
     def disconnect(self) -> None:
         """Actively disconnect and suppress automatic reconnect until connect()/reconnect()."""

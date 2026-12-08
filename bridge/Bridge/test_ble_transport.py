@@ -4,8 +4,15 @@ import unittest
 import zlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
-from ble_transport.transport import BleTransport, TransportConfig
-from ble_transport.protocol import BleConnectionError, HEADER_STRUCT, SERVICE_UUID
+from ble_transport.transport import BleTransport, ConnectionState, TransportConfig
+from ble_transport.protocol import (
+    BleConnectionError,
+    BleProtocolError,
+    HEADER_STRUCT,
+    REQUEST_CHAR_UUID,
+    SERVICE_UUID,
+    parse_calendar_request,
+)
 
 class FakeClient:
     is_connected = True
@@ -43,6 +50,7 @@ class PairingClient:
     instances = []
     fail_pair = False
     deny_read = False
+    request_value = b'{}\x00'
 
     def __init__(self, device, *, pair=False, disconnected_callback=None, timeout=None):
         self.device = device
@@ -64,6 +72,8 @@ class PairingClient:
     async def read_gatt_char(self, char):
         if PairingClient.deny_read:
             raise PermissionError('Insufficient Authentication')
+        if char == REQUEST_CHAR_UUID:
+            return PairingClient.request_value
         return b'{"status":"ready"}'
 
     async def stop_notify(self, char):
@@ -85,6 +95,7 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
         PairingClient.instances = []
         PairingClient.fail_pair = False
         PairingClient.deny_read = False
+        PairingClient.request_value = b'{}\x00'
 
     async def test_small_mtu_frames_and_ack(self):
         payload = b'{"type":"test","data":"hello"}'
@@ -202,6 +213,53 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
         message = str(raised.exception)
         self.assertIn('unpaired fallback also failed', message)
         self.assertIn('Windows Bluetooth settings', message)
+
+    async def test_calendar_request_survives_disconnect_and_reconnect(self):
+        PairingClient.request_value = b'{"first":20000,"day":20001,"offset":0}\x00\x00'
+        tx = _transport(TransportConfig(encryption_timeout=0.2))
+        with patch.object(tx, '_find_target_device', AsyncMock(return_value=FakeDevice())), \
+             patch('ble_transport.transport.BleakClient', PairingClient):
+            first_status = await tx._connect_locked()
+            first = await tx._read_calendar_request()
+            await tx._disconnect_locked(state=ConnectionState.DISCONNECTED, error=None)
+            self.assertFalse(tx.is_connected)
+            second_status = await tx._connect_locked()
+            second = await tx._read_calendar_request()
+
+        self.assertTrue(first_status.connected)
+        self.assertTrue(second_status.connected)
+        self.assertEqual(first, {'first': 20000, 'day': 20001, 'offset': 0})
+        self.assertEqual(second, first)
+        self.assertEqual(len(PairingClient.instances), 2)
+
+
+class CalendarRequestParsingTest(unittest.TestCase):
+    def test_empty_object_and_single_trailing_nul(self):
+        self.assertEqual(parse_calendar_request(b'{}'), {})
+        self.assertEqual(parse_calendar_request(b'{}\x00'), {})
+
+    def test_normal_object_with_trailing_nuls(self):
+        raw = b'{"first":20000,"day":20001,"offset":0}'
+        expected = {'first': 20000, 'day': 20001, 'offset': 0}
+        self.assertEqual(parse_calendar_request(raw), expected)
+        self.assertEqual(parse_calendar_request(raw + b'\x00'), expected)
+        self.assertEqual(parse_calendar_request(raw + b'\x00\x00\x00'), expected)
+
+    def test_empty_payload_rejected(self):
+        for raw in (b'', b'\x00', b'\x00\x00', b'   '):
+            with self.subTest(raw=raw):
+                with self.assertRaises(BleProtocolError):
+                    parse_calendar_request(raw)
+
+    def test_invalid_json_rejected(self):
+        for raw in (b'{', b'not-json', b'[]', b'123', b'null', b'{"a":1}\x00garbage'):
+            with self.subTest(raw=raw):
+                with self.assertRaises(BleProtocolError):
+                    parse_calendar_request(raw)
+
+    def test_invalid_utf8_rejected(self):
+        with self.assertRaises(BleProtocolError):
+            parse_calendar_request(b'\xff\x00')
 
 
 if __name__ == '__main__':

@@ -16,6 +16,7 @@ from .protocol import (
     encode_json_payload,
     pack_chunks,
     parse_ack,
+    parse_calendar_request,
 )
 from .transport import BleTransport, ConnectionState, ConnectionStatus, TransportConfig
 
@@ -40,4 +41,5 @@ __all__ = [
     "encode_json_payload",
     "pack_chunks",
     "parse_ack",
+    "parse_calendar_request",
 ]

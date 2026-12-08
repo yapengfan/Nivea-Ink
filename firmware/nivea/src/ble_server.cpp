@@ -137,6 +137,17 @@ void sendAckNotification(const std::string &payload) {
                   payload.c_str());
 }
 
+// NimBLE's templated setValue(const T&) uses sizeof(T) for char arrays, so a
+// string literal or char buffer would publish its NUL terminator (and for
+// char[128], the whole buffer). JSON characteristics must publish strlen().
+void setJsonValue(NimBLECharacteristic *characteristic, const char *json) {
+    if (!characteristic || !json) {
+        return;
+    }
+    characteristic->setValue(reinterpret_cast<const uint8_t *>(json),
+                             static_cast<size_t>(strlen(json)));
+}
+
 class PocServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer *pServer, ble_gap_conn_desc *desc) override {
         // Request lower connection interval for snappy chunk transfers.
@@ -375,11 +386,11 @@ void BleServer::begin(Delivery delivery) {
     g_ackChar = service->createCharacteristic(
         BlePoc::kAckCharUuid,
         NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::NOTIFY);
-    g_ackChar->setValue("{\"status\":\"ready\"}");
+    setJsonValue(g_ackChar, "{\"status\":\"ready\"}");
 
     g_requestChar = service->createCharacteristic(
         BlePoc::kRequestCharUuid, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC);
-    g_requestChar->setValue("{}");
+    setJsonValue(g_requestChar, "{}");
     service->start();
 
     NimBLEAdvertising *advertising = NimBLEDevice::getAdvertising();
@@ -457,7 +468,7 @@ void BleServer::setRequest(int first, int day, int offset) {
     if (!g_requestChar) return;
     char out[128];
     snprintf(out, sizeof out, "{\"first\":%d,\"day\":%d,\"offset\":%d}", first, day, offset);
-    g_requestChar->setValue(out);
+    setJsonValue(g_requestChar, out);
 }
 
 bool BleServer::connected() { return g_server && g_server->getConnectedCount() > 0; }

@@ -141,3 +141,29 @@ def parse_ack(raw_data: bytes) -> AckResult:
         reason=str(obj["reason"]) if "reason" in obj and obj["reason"] is not None else None,
         raw_text=text,
     )
+
+
+def parse_calendar_request(raw_data: bytes) -> dict[str, Any]:
+    """Decode the read-only H716 calendar request characteristic.
+
+    BLE-FIX-01: older firmware wrote this JSON through a char-array template
+    whose length included the terminating NUL. Only trailing NUL padding is
+    removed here; embedded NUL bytes or any other trailing data still fail as
+    invalid JSON. The request itself remains a JSON object.
+    """
+    try:
+        text = bytes(raw_data).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise BleProtocolError(f"Calendar request is not valid UTF-8: {raw_data!r}") from exc
+
+    text = text.rstrip("\x00")
+    if not text.strip():
+        raise BleProtocolError("Calendar request is empty")
+
+    try:
+        value = json.loads(text)
+    except ValueError as exc:
+        raise BleProtocolError(f"Invalid calendar request JSON: {text!r}") from exc
+    if not isinstance(value, dict):
+        raise BleProtocolError(f"Calendar request must be a JSON object: {text!r}")
+    return value
