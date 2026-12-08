@@ -15,16 +15,15 @@ Start here if you want to **use** Nivea Ink. Developer and maintainer material i
 | [FAQ](FAQ.md) | Common questions and current limitations |
 | [Screenshots](images/README.md) | Required real photos/screenshots and capture checklist |
 
-## Release status
+## Download status
 
-**No public binary release is provided at this stage.**
+Nivea Ink V0.40.1 is published as the current public release: [Nivea Ink V0.40.1](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.40.1).
 
-- The V0.40 firmware/Bridge artifacts are retained as an internal **Draft Release** for maintainers.
-- The historical V0.39 GitHub release is not the current install package.
-- Build from source with [BUILD_FROM_SOURCE.md](BUILD_FROM_SOURCE.md).
-- License status and third-party terms: [LICENSE-STATUS.md](LICENSE-STATUS.md).
+- `Nivea-Ink-H716-Firmware.bin` — BLE-FIX-01 application image for app0 `0x10000`;
+- `Nivea-Ink-Windows-Bridge.zip` — Bridge source, scripts, requirements and examples;
+- `SHA256SUMS.txt` — checksums for both binary assets.
 
-Maintainer artifact names are `Nivea-Ink-H716-Firmware.bin`, `Nivea-Ink-Windows-Bridge.zip` and `SHA256SUMS.txt`.
+The historical V0.39 release is preserved but is not the current package. See [Release identity](RELEASES.md).
 
 ## Project status
 
@@ -60,4 +59,4 @@ Historical reports keep their original generation-time status. Later acceptance 
 
 ## License
 
-No project-wide license has been declared. The repository is public but is not currently an open-source release; third-party components keep their own licenses. See [LICENSE-STATUS.md](LICENSE-STATUS.md).
+Nivea Ink's original code and documentation are MIT-licensed (Copyright 2026 Yapeng Fan). Third-party components keep their own licenses, including GPLv3 material in `firmware/LICENSE`; see [LICENSE-STATUS.md](LICENSE-STATUS.md).

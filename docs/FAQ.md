@@ -24,17 +24,27 @@ The current Bridge is Windows-only (Windows media APIs, location, WinRT, DPAPI, 
 
 No for public repositories. Set `github.json` `username` and leave `repositories: []` for automatic public-repository discovery. Never commit a token.
 
+## Can I redistribute my build?
+
+MIT permits redistribution of Nivea Ink's original code when the copyright/license notice is included. You must separately comply with the third-party/GPLv3 licenses for included components. Do not describe the whole repository or a firmware binary containing GPLv3 material as solely MIT-licensed. See [License status](LICENSE-STATUS.md).
+
 ## Do I need Codex installed?
 
 Yes for the Codex pages, and the **current launcher also requires the Codex CLI to be discoverable** (`codex.cmd`/`codex.exe`) even if you do not use all Codex pages. This is a current limitation, documented in [Installation](INSTALLATION.md).
 
 ## Is this open source?
 
-**No project-wide license has been declared yet.** The repository is public, but that alone does not grant open-source rights. Third-party components keep their own licenses. See [License status](LICENSE-STATUS.md). Do not redistribute binaries beyond the applicable third-party terms until the owner declares a project license.
+Nivea Ink's original code and documentation are released under the **MIT License** (Copyright 2026 Yapeng Fan); see the repository `LICENSE`. Third-party components are not relicensed by MIT: `firmware/LICENSE` contains GPLv3 material, and fonts/board libraries/Python dependencies keep their own licenses. See [License status](LICENSE-STATUS.md). Do not describe third-party components as MIT-licensed.
 
 ## Where are the downloads?
 
-Nivea Ink currently has **no public binary release**. The V0.40 artifacts are retained as an internal Draft Release for maintainers, and the historical V0.39 release is not the current package. Build from [source](BUILD_FROM_SOURCE.md), or use a compatible BLE-FIX-01 image/Bridge package supplied by the maintainers. See [Release status](README.md#release-status) and [License status](LICENSE-STATUS.md).
+Download the current [Nivea Ink V0.40.1 release](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.40.1):
+
+- `Nivea-Ink-H716-Firmware.bin`
+- `Nivea-Ink-Windows-Bridge.zip`
+- `SHA256SUMS.txt`
+
+The historical V0.39 release is not the current package. Build from [source](BUILD_FROM_SOURCE.md) if you prefer, or need a full firmware image for a blank board.
 
 ## Is the firmware asset a full factory image?
 

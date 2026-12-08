@@ -8,7 +8,7 @@ This repository contains the H716 firmware, the Windows Bridge, the JSON V1.0 da
 
 > **Project status:** Nivea Ink 1.0 core features and BLE deployment have been validated on the H716. The Windows Bridge and firmware are usable; long-term reliability, power/battery, enclosure design, and some SYSTEM-page diagnostics remain in progress.
 >
-> **License status:** no project-wide license has been declared yet. The repository is public, but **not currently an open-source release**. Third-party components retain their own licenses. See [License status](docs/LICENSE-STATUS.md).
+> **License:** Nivea Ink's original code and documentation are released under the MIT License (Copyright 2026 Yapeng Fan). Third-party components keep their own licenses; `firmware/LICENSE` (GPLv3) and third-party font/library terms are not relicensed by MIT. See [License status](docs/LICENSE-STATUS.md).
 
 ## What it does
 
@@ -72,24 +72,24 @@ Only the H716 is validated. Other ESP32 boards, other e-paper panels, and other 
 Before you start, prepare a Windows 10/11 PC with Bluetooth LE, Python 3.11+ (3.12 recommended), and the official Codex CLI discoverable as `codex.cmd`/`codex.exe`. The current launcher requires the CLI even if you do not use every Codex page.
 
 1. **Get the hardware:** a LILYGO T5-4.7-S3 H716 and a USB-C **data** cable.
-2. **Build the firmware:** the project does not currently publish a public binary release. Build the application from source, or use a compatible BLE-FIX-01 image supplied by the maintainers. See [Installation](docs/INSTALLATION.md).
-3. **Set up the Bridge:** from this repository, open `bridge/Bridge`, run `setup.bat`, and configure the local Windows runtime. Python 3.11+ is required; 64-bit Python 3.12 is recommended.
+2. **Install the firmware:** download `Nivea-Ink-H716-Firmware.bin` from the [V0.40.1 release](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.40.1) (application image at `0x10000`) or build from source. See [Installation](docs/INSTALLATION.md).
+3. **Install the Bridge:** download and extract `Nivea-Ink-Windows-Bridge.zip`, then run its setup script. Python 3.11+ is required; 64-bit Python 3.12 is recommended.
 4. **Pair the device:** in Windows Bluetooth settings, add **Nivea-Ink**.
 5. **Configure data sources:** copy the provided examples into `%LOCALAPPDATA%\NiveaInk\Bridge`, create the local pairing key, and start the Bridge task.
-6. **Explore:** the H716 switches from the boot screen to live data after the first BLE sync.
+6. **Enjoy:** the H716 switches from the boot screen to live data after the first BLE sync.
 
 Detailed instructions: [Getting started](docs/GETTING_STARTED.md) · [Installation](docs/INSTALLATION.md) · [Configuration](docs/CONFIGURATION.md).
 
-## Release status
+## Downloads
 
-**No public binary release is provided at this stage.** The repository is a public project/showcase for learning, source review and self-building.
+Nivea Ink V0.40.1 is published as the current public release:
 
-- The V0.40 firmware/Bridge artifacts are retained as an internal **Draft Release** for maintainers; they are not a public download.
-- The historical V0.39 GitHub release predates the current BLE/UI work and is not the current install package.
-- Build the firmware and Bridge from source using [Build from source](docs/BUILD_FROM_SOURCE.md).
-- The project has no unified license; see [License status](docs/LICENSE-STATUS.md).
+- [Nivea Ink V0.40.1 release](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.40.1)
+- `Nivea-Ink-H716-Firmware.bin` — BLE-FIX-01 application image for app0 `0x10000`
+- `Nivea-Ink-Windows-Bridge.zip` — Bridge source, scripts, requirements and examples
+- `SHA256SUMS.txt` — checksums for both binary assets
 
-Artifact names used by maintainers: `Nivea-Ink-H716-Firmware.bin`, `Nivea-Ink-Windows-Bridge.zip`, `SHA256SUMS.txt`.
+The historical V0.39 release remains available but predates the current BLE/UI work. See [Release identity](docs/RELEASES.md) and [License status](docs/LICENSE-STATUS.md).
 
 ## Screenshots
 
@@ -137,8 +137,7 @@ Not yet claimed:
 
 - Long-term reliability, battery/energy, final enclosure, and every SYSTEM diagnostic field.
 - Compatibility with boards other than the H716.
-- A full factory-image flash path for a completely blank board; the prepared draft image is an **application image**. See [Installation](docs/INSTALLATION.md#firmware-flash).
-- A project-wide open-source license.
+- A full factory-image flash path for a completely blank board; the release image is an **application image**. See [Installation](docs/INSTALLATION.md#firmware-flash).
 
 ## Contributing
 
@@ -149,4 +148,6 @@ Not yet claimed:
 
 ## License
 
-No project-wide license has been declared. Third-party components keep their own licenses; see [License status](docs/LICENSE-STATUS.md) and the license files under `firmware/nivea/lib`, `firmware/repro-libdeps`, and `firmware/nivea/assets/font-source`.
+Nivea Ink's original code and documentation are released under the **MIT License**; see [LICENSE](LICENSE). Copyright 2026 Yapeng Fan.
+
+Third-party components are **not** relicensed by MIT and keep their own terms. In particular, `firmware/LICENSE` contains GPLv3 material, and the font/board/Python dependencies carry their own licenses. The corresponding firmware source is retained in this repository. See [License status](docs/LICENSE-STATUS.md) for the component inventory and scope boundaries.

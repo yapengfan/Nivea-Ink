@@ -38,20 +38,20 @@
 
 当前生产代码基线：`ble-production-01` @ `0f53050`；文档提交在其后，不改变生产代码。GitHub 默认分支已于 2026-12-08 切换为 `ble-production-01`。
 
-## 3. V0.40 公共发布包（草稿）
+## 3. V0.40.1 公共发布包
 
 | 项目 | 值 |
 | --- | --- |
-| 版本/标签 | `nivea-ink-v0.40` |
-| 标签目标 | `3092abd`（公开文档提交） |
-| Release 状态 | **Draft，保留不发布**；项目未声明统一许可证，不作为公开开源 Release |
+| 版本/标签 | `nivea-ink-v0.40.1` |
+| 标签目标 | MIT 许可证/公开文档提交（见 Git 标签） |
+| Release 状态 | **Published / Latest**；MIT 项目许可证，第三方/GPLv3 条款保留 |
 | `Nivea-Ink-H716-Firmware.bin` | 3,377,968 B；`2fa28e73c256d0c1a2f69ac7405d79b150b1e1840f40449cdb91214f519697a6` |
 | `Nivea-Ink-Windows-Bridge.zip` | 826,268 B；`c386377828f7009b40978078438eee2ed31e31119742419522e5572417466e81` |
-| `SHA256SUMS.txt` | 两个附件的校验清单 |
+| `SHA256SUMS.txt` | 两个二进制附件的校验清单 |
 
 发布包内容：BLE-FIX-01 应用镜像（app0 `0x10000`）；Bridge 源码、requirements、setup/start/stop/status 脚本、配置示例和用户文档。不包含 `.venv`、真实配置、日志、DPAPI 文件或私有数据。
 
-当前不提供公共二进制下载；许可证和发布状态见 [LICENSE-STATUS.md](LICENSE-STATUS.md)。Draft Release 仅供维护者核对，不应被当作正式开源 Release。
+版本关系：早期公开标签 `nivea-ink-v0.40` 指向 `3092abd`（MIT 前的文档提交），保持不动；V0.40.1 使用同一批未重建的 V0.40 附件，并在最终 MIT/文档提交上发布。许可证与发布状态见 [LICENSE-STATUS.md](LICENSE-STATUS.md)。
 
 ## 4. 历史产物（保留）
 

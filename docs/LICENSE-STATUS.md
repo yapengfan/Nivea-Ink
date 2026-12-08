@@ -1,24 +1,29 @@
 # License status
 
-## Project-wide license
+## Project license
 
-The repository currently has **no root-level LICENSE file and no project-wide license declaration**. A public Git repository is not, by itself, an open-source license.
+Nivea Ink's **original code and documentation** are licensed under the **MIT License**:
 
-Until the project owner declares a license:
+- File: [LICENSE](../LICENSE)
+- Copyright: 2026 Yapeng Fan
+- SPDX identifier: `MIT`
 
-- Do not claim that Nivea Ink is open source.
-- Do not assume permission to redistribute modified firmware or Bridge builds beyond rights granted by the third-party components.
-- The V0.40 release assets are prepared as a **draft**; they are not a public open-source release.
+MIT does **not** apply to third-party components, vendored libraries, fonts, board support, or other material that carries its own license. Those components remain under their original terms.
 
-## `firmware/LICENSE`
+## GPLv3 and firmware scope
 
-`firmware/LICENSE` contains the **GNU General Public License version 3**. Its exact scope and provenance are not documented as a project-wide declaration. It appears alongside the board/driver support material and must not be read as automatically licensing the whole project.
+`firmware/LICENSE` contains the **GNU General Public License version 3**. It is retained and is not replaced, overridden or relicensed by the project MIT file.
 
-The project owner should confirm:
+The firmware source is retained in this repository, including the source corresponding to the published V0.40.1 firmware artifact. Anyone redistributing firmware or a derived binary must comply with the GPLv3 terms for the GPLv3-covered material, in addition to the MIT terms for project-original code and any other third-party terms.
 
-1. Whether `firmware/LICENSE` covers the LILYGO driver/board files only or a broader firmware scope.
-2. What project license is intended for the Nivea Ink application and Bridge.
-3. Whether the chosen project license is compatible with the GPLv3 material and all third-party dependencies.
+If the exact boundary of `firmware/LICENSE` is later clarified, update this page and the component inventory without removing the license file. Do not claim that GPLv3-covered files are MIT-only.
+
+## Release status
+
+- **V0.40.1 is the current public release**, tagged at the MIT-license/public-documentation commit.
+- The attached `Nivea-Ink-H716-Firmware.bin`, `Nivea-Ink-Windows-Bridge.zip` and `SHA256SUMS.txt` are the unchanged V0.40 binary artifacts; they were not rebuilt for the license release.
+- The earlier public tag `nivea-ink-v0.40` remains immutable and points to the pre-license documentation commit. The current release uses the newer `nivea-ink-v0.40.1` tag so that the repository tag, MIT LICENSE and public documentation are consistent.
+- V0.39 remains a historical release and does not establish the current license.
 
 ## Third-party components
 
@@ -33,7 +38,7 @@ The following licenses were found in the repository or package metadata. This is
 | ArduinoJson | `firmware/repro-libdeps/ArduinoJson` | MIT |
 | Button2 | `firmware/repro-libdeps/Button2` | MIT |
 | SensorLib | `firmware/repro-libdeps/SensorLib` | MIT |
-| GPLv3 file | `firmware/LICENSE` | GNU GPL v3; scope to be confirmed |
+| GPLv3 file | `firmware/LICENSE` | GNU GPL v3; see scope above |
 | Bleak | Bridge Python dependency | MIT |
 | truststore | Bridge Python dependency | MIT |
 | WinRT Python packages | Windows media/location dependencies | MIT |
@@ -43,21 +48,14 @@ The following licenses were found in the repository or package metadata. This is
 | tzdata | transitive dependency | Apache-2.0 |
 | NimBLE-Arduino / other PlatformIO dependencies | firmware build dependencies | See upstream package license; not restated here |
 
-Additional transitive Python packages and PlatformIO libraries may carry their own licenses. Review the installed package metadata and upstream repositories before distributing a binary.
+Additional transitive Python packages and PlatformIO libraries may carry their own licenses. Review installed/upstream license metadata before redistributing a binary.
 
-## Release status
+## Redistribution checklist
 
-- Nivea Ink is currently not prepared for a public binary release and has no unified project license.
-- The V0.40 firmware/bridge assets are retained as an internal **Draft Release** for maintainers; they are not a public download and are not an open-source release.
-- The historical V0.39 GitHub release does not establish a project-wide license for the current code.
-- Do not add a root MIT/Apache license or remove the existing `firmware/LICENSE`/third-party licenses without a deliberate owner decision.
+1. Include the root MIT license and copyright notice for project-original code.
+2. Include all applicable third-party notices/licenses (fonts, board libraries, Python dependencies, GPLv3 material).
+3. For GPLv3-covered firmware material, provide the corresponding source and comply with GPLv3 redistribution terms.
+4. Do not describe a binary containing GPLv3 or other third-party material as “MIT only”.
+5. Do not remove existing license files when packaging or mirroring the project.
 
-## Owner decision (not blocking repository browsing)
-
-A future owner decision may choose:
-
-- a project license compatible with the GPLv3/third-party material;
-- a documented dual-license/compatibility approach;
-- a deliberate “all rights reserved / no public binary release” posture.
-
-This decision is not required for using the public repository as documentation and source-learning material. Until it is made, do not claim the project is open source or publish the Draft Release as a formal release.
+For source access, use the release tag and this repository. The release assets are binary packages; the repository is the authoritative source tree.
