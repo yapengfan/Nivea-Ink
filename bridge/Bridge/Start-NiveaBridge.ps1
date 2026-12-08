@@ -118,6 +118,11 @@ function Start-Nivea {
         $arguments += ' --calendar-config "' + $calendarConfig + '"'
         $newsConfig = Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($Settings))) 'news.json'
         $arguments += ' --news-config "' + $newsConfig + '"'
+        # GitHub previously relied on bridge.py's LOCALAPPDATA default. Launcher
+        # child environments may not include LOCALAPPDATA, so pass it explicitly
+        # like the other config paths.
+        $githubConfig = Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($Settings))) 'github.json'
+        $arguments += ' --github-config "' + $githubConfig + '"'
         if ($cfg.assumeMissingZero) { $arguments += ' --assume-missing-zero' }
         if ($address -ne '127.0.0.1') { $arguments += ' --lan --bind ' + $address }
         if ($CheckOnly) {
