@@ -23,6 +23,7 @@ GitHub 模块配置见 [GitHub 配置](README-GITHUB.md)。日常入口与严格
 当前 H716 使用 BLE 生产模式。Windows 继续负责 Codex、Music、Weather、News、Calendar 的全部互联网/本机采集；H716 只通过 BLE 接收现有 V1.0 快照。
 
 - `settings.json` 新增 `"transportMode": "ble"`（缺省即 `ble`）。`Start-NiveaBridge.cmd` 会把它传给 `bridge.py --transport ble`。
+- 启动器显式传递 `--github-config "<settings目录>\github.json"`，GitHub 配置不依赖子进程 `LOCALAPPDATA`；canonical 配置仍为 `%LOCALAPPDATA%\NiveaInk\Bridge\github.json`。
 - BLE 模式的 HTTP 服务仅绑定 `127.0.0.1`，供 Simulator 和诊断使用；不接受 `--lan` 或非 loopback `--bind`，避免同一批数据同时走 LAN HTTP 与 BLE。
 - BLE Publisher 复用现有 Store 与采集线程，支持现有 Bond/加密、自动重连、ACK/CRC32/超时、重连后最新快照补发；只发送发生变化的 payload。
 - 日志会记录 `BLE connected: pairing=... mtu=...`、`BLE sent type=... status=... updatedAt=...` 及连接/发送错误。
@@ -31,6 +32,31 @@ GitHub 模块配置见 [GitHub 配置](README-GITHUB.md)。日常入口与严格
 - 切换前先正常停止当前 Bridge 并确认端口空闲；BLE 模式若 Windows 保留过期 Bond，先在“设置 → 蓝牙和其他设备”移除 `Nivea-Ink` 后重新配对。
 
 完整记录见 [BLE-PRODUCTION-01 验证文档](../../../docs/verification/BLE-PRODUCTION-01.md)。
+
+## Windows 登录自启（NiveaInk BLE Bridge）
+
+正式 BLE Bridge 使用独立计划任务 **NiveaInk BLE Bridge**；旧 Wi-Fi 任务保持 Disabled，旧 release 保留。任务使用当前 Windows 用户、交互式登录令牌、最低权限，不要求管理员权限。
+
+```powershell
+cd bridge\Bridge
+powershell -NoProfile -File .\Manage-NiveaBleBridge.ps1 Install
+powershell -NoProfile -File .\Manage-NiveaBleBridge.ps1 Start
+powershell -NoProfile -File .\Manage-NiveaBleBridge.ps1 Status
+powershell -NoProfile -File .\Manage-NiveaBleBridge.ps1 Stop
+powershell -NoProfile -File .\Manage-NiveaBleBridge.ps1 Restart
+```
+
+也可使用 `.cmd` 包装入口：`Manage-NiveaBleBridge.cmd Status` 等。
+
+- 触发：当前用户登录后延迟 30 秒启动；另有每 5 分钟 liveness 触发。
+- 单实例：`MultipleInstances=IgnoreNew`，启动器 mutex 和 8765 端口共同防止重复 Publisher。
+- 恢复：失败后 1 分钟重启，最多 10 次；`background.py` 持续记录并保留日志。
+- 运行：仓库 `.venv\Scripts\pythonw.exe -I -B background.py <settings.json>`，工作目录为 `bridge\Bridge`；`settings.json` 必须是 `"transportMode": "ble"`，不使用 `--demo`。
+- 日志：`%LOCALAPPDATA%\NiveaInk\Bridge\logs\background.log`（启动器事件）和 `bridge.log`（BLE/采集详细日志，轮转保留）。
+- `Start-NiveaBridge.cmd` 仍可用于手动前台排障；同一时间只能运行一个 Bridge。
+- 回退：`Manage-NiveaBleBridge.ps1 Stop` 后，将切换前备份的 `settings.json`（无 `transportMode` 或为 `http`）恢复到 `%LOCALAPPDATA%\NiveaInk\Bridge\settings.json`，再按 [Windows 后台运行指南](README-BACKGROUND.md) 从 CAL-EVENT-01 原目录启动旧 Wi-Fi 任务；不要删除旧 release。
+
+收尾与任务配置记录见 [BLE-FINAL-CLOSEOUT-01 验证文档](../../../docs/verification/BLE-FINAL-CLOSEOUT-01.md)。
 
 ## 手动前台运行与依赖
 
