@@ -1,14 +1,16 @@
 # Installation
 
-This guide installs the H716 firmware and the Windows Bridge from the public release assets. If the V0.40 binary publication is still marked as a draft pending license confirmation, build from source using [BUILD_FROM_SOURCE.md](BUILD_FROM_SOURCE.md) instead.
+This guide documents the intended H716 firmware and Windows Bridge installation flow. Nivea Ink **does not currently provide a public binary release**. The V0.40 artifacts are retained as an internal Draft Release; use [BUILD_FROM_SOURCE.md](BUILD_FROM_SOURCE.md) for the public source-build path, or a compatible BLE-FIX-01 image supplied by the maintainers.
 
-## 1. Release assets
+## 1. Artifact names
 
-| Asset | Purpose |
+These are the maintainer/Draft artifact names, not a public download guarantee:
+
+| Artifact | Purpose |
 | --- | --- |
 | `Nivea-Ink-H716-Firmware.bin` | H716 application image, BLE-FIX-01 |
 | `Nivea-Ink-Windows-Bridge.zip` | Windows Bridge source, setup and management scripts |
-| `SHA256SUMS.txt` | SHA-256 values for both assets |
+| `SHA256SUMS.txt` | SHA-256 values for both maintainer artifacts |
 
 Verify before flashing or running:
 
@@ -201,4 +203,4 @@ Configuration, logs, DPAPI key and firmware are not removed by uninstalling the 
 
 - The release firmware asset is app-only; a blank board needs the full source build/flash path.
 - The current launcher requires Codex CLI to be installed; this is a launcher dependency, not only a Codex-page feature.
-- The public V0.40 binary publication depends on the project license decision; see [LICENSE-STATUS.md](LICENSE-STATUS.md).
+- The project does not currently provide a public binary release; the V0.40 draft is retained for maintainers. See [LICENSE-STATUS.md](LICENSE-STATUS.md).

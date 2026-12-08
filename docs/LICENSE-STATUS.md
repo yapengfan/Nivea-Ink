@@ -47,16 +47,17 @@ Additional transitive Python packages and PlatformIO libraries may carry their o
 
 ## Release status
 
-- The V0.40 firmware/bridge assets are hash-verified in a **draft** release.
-- Public publication and any “open source” claim are **PENDING** a project license decision.
-- The existing V0.39 GitHub release is a historical release; it does not establish a project-wide license for V0.40.
+- Nivea Ink is currently not prepared for a public binary release and has no unified project license.
+- The V0.40 firmware/bridge assets are retained as an internal **Draft Release** for maintainers; they are not a public download and are not an open-source release.
+- The historical V0.39 GitHub release does not establish a project-wide license for the current code.
+- Do not add a root MIT/Apache license or remove the existing `firmware/LICENSE`/third-party licenses without a deliberate owner decision.
 
-## Required owner decision
+## Owner decision (not blocking repository browsing)
 
-Choose and confirm one of:
+A future owner decision may choose:
 
 - a project license compatible with the GPLv3/third-party material;
 - a documented dual-license/compatibility approach;
 - a deliberate “all rights reserved / no public binary release” posture.
 
-After that decision, add the root `LICENSE`/`NOTICE` files, update the README badge/section, and publish or replace the draft release accordingly.
+This decision is not required for using the public repository as documentation and source-learning material. Until it is made, do not claim the project is open source or publish the Draft Release as a formal release.

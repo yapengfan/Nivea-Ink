@@ -15,7 +15,7 @@
 
 | 标识 | 文件/大小 | SHA-256 | 地址/状态 |
 | --- | --- | --- | --- |
-| **BLE-FIX-01（当前正式运行）** | `H716-BLE-FIX-01-app.bin`，3,377,968 B | `2fa28e73c256d0c1a2f69ac7405d79b150b1e1840f40449cdb91214f519697a6` | app0 `0x10000`；COM4 实机写入、esptool `--verify` PASS；未形成完整槽读回逐字节比较 |
+| **BLE-FIX-01（当前正式运行）** | `H716-BLE-FIX-01-app.bin`，3,377,968 B | `2fa28e73c256d0c1a2f69ac7405d79b150b1e1840f40449cdb91214f519697a6` | app0 `0x10000`；H716 USB 串口实机写入、esptool `--verify` PASS；未形成完整槽读回逐字节比较 |
 | BLE-FINALIZATION-01（历史候选） | `H716-BLE-FINALIZATION-01-app.bin`，3,378,256 B | `f451a15dba9c2074f06c8f1a06f12e752f85b37c0799009231e38684e1aebdbc` | app0 `0x10000`；候选记录，后续由 BLE-FIX-01 接替 |
 | UI-TYPOGRAPHY-01（历史 UI 候选） | 候选 BIN 3,390,048 B | 本机 `outputs/UI-TYPOGRAPHY-01/` 清单；Git 文档未固化 SHA | UI 字体阶段候选；不是 BLE-FIX-01 |
 | UI-BEAUTY-05（历史实机恢复构建） | 3,532,912 B | 本机 `outputs/restore-ui-beauty-05/` 清单；Git 文档未固化 SHA | app0 `0x10000` 写入，esptool 写入哈希校验通过；UI 实机确认 |
@@ -44,14 +44,14 @@
 | --- | --- |
 | 版本/标签 | `nivea-ink-v0.40` |
 | 标签目标 | `3092abd`（公开文档提交） |
-| Release 状态 | **Draft**；项目许可证未声明，不对外发布正式开源 Release |
+| Release 状态 | **Draft，保留不发布**；项目未声明统一许可证，不作为公开开源 Release |
 | `Nivea-Ink-H716-Firmware.bin` | 3,377,968 B；`2fa28e73c256d0c1a2f69ac7405d79b150b1e1840f40449cdb91214f519697a6` |
 | `Nivea-Ink-Windows-Bridge.zip` | 826,268 B；`c386377828f7009b40978078438eee2ed31e31119742419522e5572417466e81` |
 | `SHA256SUMS.txt` | 两个附件的校验清单 |
 
 发布包内容：BLE-FIX-01 应用镜像（app0 `0x10000`）；Bridge 源码、requirements、setup/start/stop/status 脚本、配置示例和用户文档。不包含 `.venv`、真实配置、日志、DPAPI 文件或私有数据。
 
-公共下载、许可证和发布状态见 [LICENSE-STATUS.md](LICENSE-STATUS.md) 与 [Installation](INSTALLATION.md)。在许可证确认前，不应把 Draft 当作正式开源 Release。
+当前不提供公共二进制下载；许可证和发布状态见 [LICENSE-STATUS.md](LICENSE-STATUS.md)。Draft Release 仅供维护者核对，不应被当作正式开源 Release。
 
 ## 4. 历史产物（保留）
 

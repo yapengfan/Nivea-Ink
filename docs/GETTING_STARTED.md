@@ -2,6 +2,8 @@
 
 This guide gets a supported H716 and a Windows PC from “nothing installed” to a working Nivea Ink screen.
 
+> **Release note:** Nivea Ink currently has no public binary release. The V0.40 artifacts are retained as an internal Draft Release for maintainers. Use the source-build path below, or a compatible BLE-FIX-01 image supplied by the maintainers. Do not expect a public download page for V0.40.
+
 ## 1. What you need
 
 - **LILYGO T5-4.7-S3 H716** with the 4.7-inch e-paper panel, GT911 touch and PCF8563 RTC.
@@ -15,25 +17,19 @@ Only the H716 is validated. See [Hardware](HARDWARE.md) for the compatibility bo
 
 ## 2. Install the H716 firmware
 
-Use the firmware release asset:
-
-```text
-Nivea-Ink-H716-Firmware.bin
-```
-
-The current validated image is **BLE-FIX-01**, SHA-256:
+Build the firmware from source, or use a compatible application image supplied by the maintainers. The current validated image, when provided, is **BLE-FIX-01**, SHA-256:
 
 ```text
 2fa28e73c256d0c1a2f69ac7405d79b150b1e1840f40449cdb91214f519697a6
 ```
 
-The asset is an **application image** and is written to app0 at `0x10000`. It is intended for an H716 that already has a compatible Nivea Ink bootloader/partition layout. A completely blank or factory board may need a full build/flash first; see [Installation](INSTALLATION.md#firmware-flash).
+The image is an **application image** and is written to app0 at `0x10000`. It is intended for an H716 that already has a compatible Nivea Ink bootloader/partition layout. A completely blank or factory board may need a full build/flash first; see [Installation](INSTALLATION.md#firmware-flash). The V0.40 binary assets are not a public download at this stage.
 
 Keep the firmware and Bridge versions paired. After flashing, the H716 advertises as **Nivea-Ink** and waits for a BLE connection.
 
 ## 3. Install the Windows Bridge
 
-1. Download and extract `Nivea-Ink-Windows-Bridge.zip`.
+1. Obtain the Bridge source from this repository. If a maintainer package is available, extract it; otherwise use the repository's `bridge/Bridge` directory.
 2. Open the extracted `bridge\Bridge` directory.
 3. Run `setup.bat`. It creates a local `.venv` and installs the pinned Windows requirements.
    - If setup fails, install Python 3.11/3.12 and run `setup.bat` again.

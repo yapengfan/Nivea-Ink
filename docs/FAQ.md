@@ -34,7 +34,7 @@ Yes for the Codex pages, and the **current launcher also requires the Codex CLI 
 
 ## Where are the downloads?
 
-The intended release assets are `Nivea-Ink-H716-Firmware.bin`, `Nivea-Ink-Windows-Bridge.zip` and `SHA256SUMS.txt` on the GitHub Releases page. V0.40 assets are prepared and hash-verified, but public publication is pending the license decision. Until published, use [Build from source](BUILD_FROM_SOURCE.md).
+Nivea Ink currently has **no public binary release**. The V0.40 artifacts are retained as an internal Draft Release for maintainers, and the historical V0.39 release is not the current package. Build from [source](BUILD_FROM_SOURCE.md), or use a compatible BLE-FIX-01 image/Bridge package supplied by the maintainers. See [Release status](README.md#release-status) and [License status](LICENSE-STATUS.md).
 
 ## Is the firmware asset a full factory image?
 

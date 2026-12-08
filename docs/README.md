@@ -15,17 +15,16 @@ Start here if you want to **use** Nivea Ink. Developer and maintainer material i
 | [FAQ](FAQ.md) | Common questions and current limitations |
 | [Screenshots](images/README.md) | Required real photos/screenshots and capture checklist |
 
-## Downloads
+## Release status
 
-The intended release assets are:
+**No public binary release is provided at this stage.**
 
-- `Nivea-Ink-H716-Firmware.bin` — BLE-FIX-01 application image for app0 `0x10000`;
-- `Nivea-Ink-Windows-Bridge.zip` — Bridge source, scripts, requirements and examples;
-- `SHA256SUMS.txt` — hashes for both.
+- The V0.40 firmware/Bridge artifacts are retained as an internal **Draft Release** for maintainers.
+- The historical V0.39 GitHub release is not the current install package.
+- Build from source with [BUILD_FROM_SOURCE.md](BUILD_FROM_SOURCE.md).
+- License status and third-party terms: [LICENSE-STATUS.md](LICENSE-STATUS.md).
 
-See [GitHub Releases](https://github.com/yapengfan/Nivea-Ink/releases).
-
-The V0.40 assets are prepared and hash-verified, but **public publication is pending the project license decision**. Until published, use [Build from source](BUILD_FROM_SOURCE.md). The current project license status is documented in [LICENSE-STATUS.md](LICENSE-STATUS.md).
+Maintainer artifact names are `Nivea-Ink-H716-Firmware.bin`, `Nivea-Ink-Windows-Bridge.zip` and `SHA256SUMS.txt`.
 
 ## Project status
 
@@ -40,6 +39,8 @@ The V0.40 assets are prepared and hash-verified, but **public publication is pen
 
 | Guide | Contents |
 | --- | --- |
+| [Architecture](ARCHITECTURE.md) | System components, data flow and source layout |
+| [Protocol](PROTOCOL.md) | JSON V1.0 payload and BLE transport concepts |
 | [Build from source](BUILD_FROM_SOURCE.md) | Firmware/Bridge build, host checks, tests and release conventions |
 | [Project README](../README.md) | Product overview and repository layout |
 | [Bridge technical README](../bridge/Bridge/README.md) | Bridge operation, transport and advanced configuration |

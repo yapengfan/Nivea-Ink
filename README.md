@@ -72,23 +72,24 @@ Only the H716 is validated. Other ESP32 boards, other e-paper panels, and other 
 Before you start, prepare a Windows 10/11 PC with Bluetooth LE, Python 3.11+ (3.12 recommended), and the official Codex CLI discoverable as `codex.cmd`/`codex.exe`. The current launcher requires the CLI even if you do not use every Codex page.
 
 1. **Get the hardware:** a LILYGO T5-4.7-S3 H716 and a USB-C **data** cable.
-2. **Install the firmware:** use the H716 firmware release asset (application image at `0x10000`) or build from source. See [Installation](docs/INSTALLATION.md).
-3. **Install the Bridge:** extract the Windows Bridge package and run its setup script. Python 3.11+ is required; 64-bit Python 3.12 is recommended.
+2. **Build the firmware:** the project does not currently publish a public binary release. Build the application from source, or use a compatible BLE-FIX-01 image supplied by the maintainers. See [Installation](docs/INSTALLATION.md).
+3. **Set up the Bridge:** from this repository, open `bridge/Bridge`, run `setup.bat`, and configure the local Windows runtime. Python 3.11+ is required; 64-bit Python 3.12 is recommended.
 4. **Pair the device:** in Windows Bluetooth settings, add **Nivea-Ink**.
 5. **Configure data sources:** copy the provided examples into `%LOCALAPPDATA%\NiveaInk\Bridge`, create the local pairing key, and start the Bridge task.
-6. **Enjoy:** the H716 switches from the boot screen to live data after the first BLE sync.
+6. **Explore:** the H716 switches from the boot screen to live data after the first BLE sync.
 
 Detailed instructions: [Getting started](docs/GETTING_STARTED.md) · [Installation](docs/INSTALLATION.md) · [Configuration](docs/CONFIGURATION.md).
 
-## Downloads
+## Release status
 
-- **Windows Bridge:** `Nivea-Ink-Windows-Bridge.zip` (source, requirements, setup/start/stop scripts, configuration examples).
-- **H716 firmware:** `Nivea-Ink-H716-Firmware.bin` (BLE-FIX-01 application image, app0 `0x10000`).
-- **Checksums:** `SHA256SUMS.txt` with both assets.
+**No public binary release is provided at this stage.** The repository is a public project/showcase for learning, source review and self-building.
 
-See the [GitHub Releases page](https://github.com/yapengfan/Nivea-Ink/releases).
+- The V0.40 firmware/Bridge artifacts are retained as an internal **Draft Release** for maintainers; they are not a public download.
+- The historical V0.39 GitHub release predates the current BLE/UI work and is not the current install package.
+- Build the firmware and Bridge from source using [Build from source](docs/BUILD_FROM_SOURCE.md).
+- The project has no unified license; see [License status](docs/LICENSE-STATUS.md).
 
-> The V0.40 binary assets are prepared and hash-verified. Public publication is **pending the project license declaration**; until then, use [Build from source](docs/BUILD_FROM_SOURCE.md). Do not treat a draft release as an open-source release.
+Artifact names used by maintainers: `Nivea-Ink-H716-Firmware.bin`, `Nivea-Ink-Windows-Bridge.zip`, `SHA256SUMS.txt`.
 
 ## Screenshots
 
@@ -106,6 +107,8 @@ A capture list and image specifications are in [docs/images/README.md](docs/imag
 | Configuration | [Configuration](docs/CONFIGURATION.md) |
 | Data sources | [Data sources](docs/DATA_SOURCES.md) |
 | Problem solving | [Troubleshooting](docs/TROUBLESHOOTING.md) |
+| Architecture | [Architecture](docs/ARCHITECTURE.md) |
+| Data protocol | [Protocol](docs/PROTOCOL.md) |
 | Developer | [Build from source](docs/BUILD_FROM_SOURCE.md) |
 | FAQ | [FAQ](docs/FAQ.md) |
 | License and third-party components | [License status](docs/LICENSE-STATUS.md) |
@@ -134,7 +137,7 @@ Not yet claimed:
 
 - Long-term reliability, battery/energy, final enclosure, and every SYSTEM diagnostic field.
 - Compatibility with boards other than the H716.
-- A full factory-image flash path for a completely blank board; the release asset is an **application image**. See [Installation](docs/INSTALLATION.md#firmware-flash).
+- A full factory-image flash path for a completely blank board; the prepared draft image is an **application image**. See [Installation](docs/INSTALLATION.md#firmware-flash).
 - A project-wide open-source license.
 
 ## Contributing
