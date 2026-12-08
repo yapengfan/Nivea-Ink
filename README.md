@@ -1,30 +1,149 @@
 # Nivea Ink
 
-一台在 LILYGO T5-4.7-S3 H716 上运行的个人信息终端。ESP32-S3 配备 16 MiB Flash、8 MiB PSRAM、960×540 四位灰阶电子纸、GT911 触控和 PCF8563 RTC。Windows Bridge 汇总电脑端数据，设备负责校验、缓存、导航及页面显示。
+**A personal e-paper information terminal for the LILYGO T5-4.7-S3 H716.**
 
-## 当前状态（2026-12-08）
+Nivea Ink turns a 4.7-inch electronic-paper display into a quiet, always-visible desktop companion. A Windows Bridge collects data from your computer and the internet, then sends it to the H716 over encrypted Bluetooth Low Energy. The H716 draws the data on its e-paper screen and keeps working without Wi-Fi or a phone.
 
-- H716 正式固件：**BLE-FIX-01**，app0 `0x10000`，3,377,968 B，SHA-256 `2fa28e73…519697a6`。
-- Windows BLE 生产分支：**`ble-production-01`**，生产代码基线 `0f53050`；默认分支 `cal-event-01` 不是当前 BLE 生产分支。
-- 正式同步：加密 BLE GATT；JSON Schema V1.0 不变；本机 HTTP 仅 `127.0.0.1:8765` 诊断。
-- 自动启动：任务 `NiveaInk BLE Bridge`；旧 Wi-Fi 任务 Disabled，旧 release 保留回退。
-- 当前基线：[V0.40](docs/baselines/Nivea-Ink-Project-Baseline-v0.40.md)。
+This repository contains the H716 firmware, the Windows Bridge, the JSON V1.0 data protocol, hardware assets, and user/developer documentation.
 
-| 目录 | 用途 |
+> **Project status:** Nivea Ink 1.0 core features and BLE deployment have been validated on the H716. The Windows Bridge and firmware are usable; long-term reliability, power/battery, enclosure design, and some SYSTEM-page diagnostics remain in progress.
+>
+> **License status:** no project-wide license has been declared yet. The repository is public, but **not currently an open-source release**. Third-party components retain their own licenses. See [License status](docs/LICENSE-STATUS.md).
+
+## What it does
+
+| Feature | What you see on the H716 |
 | --- | --- |
-| `firmware/nivea/src/` | 应用、导航、页面、显示、输入及同步 |
-| `firmware/nivea/assets/` | 固件使用的字体和立绘资源 |
-| `firmware/src/`、`firmware/boards/` | LILYGO 驱动及板卡定义 |
-| `bridge/Bridge/` | Windows Bridge 源码及 V1.0 协议 |
-| `docs/` | 基线、验收和发布索引 |
+| Codex quota and usage | Current quota window, usage totals and recent activity |
+| Codex feed | Recent Codex session events and task status |
+| Music | Current Windows media session, track and playback state |
+| Weather | Current weather and five-day forecast near your Windows location |
+| News | Headlines from configurable RSS / RDF / Atom feeds |
+| Calendar | Today's agenda, month grid and date-range agenda from a local ICS file |
+| GitHub | Public repositories, latest commit/release information and activity |
+| SYSTEM pages | Device, connection, hardware, display and maintenance diagnostics |
 
-## 开发
+Everything is rendered on a 960 × 540 four-level grayscale e-paper panel. The H716 only receives data over BLE; the Windows computer does the internet access.
 
-固件使用 Windows PowerShell、PlatformIO、Espressif32 6.12.0 和 Arduino。输出目录使用新路径。Windows 主机测试从 Visual Studio x64 Native Tools 环境运行，Bridge 的 Python 依赖和启动方式见其 README。运行生产 Bridge 时使用现有配对和本机配置。
+## Design principles
 
-```powershell
-./firmware/Build-H716.ps1 -Output ../h716-build-new
-./firmware/nivea/checks/host.cmd ../nivea-host-new
+- **Quiet by default:** information stays visible without a glowing screen or constant notifications.
+- **Local first:** your data is collected by your Windows computer. No Nivea Ink cloud account is required.
+- **One cable, one pairing:** a normal USB-C data cable for the first flash, then encrypted BLE for daily use.
+- **Open protocol, stable payloads:** the Bridge and firmware exchange JSON Schema V1.0; BLE is a transport change, not a data redesign.
+- **Small, inspectable parts:** firmware, Bridge, configuration examples and build scripts are all in this repository.
+
+## Architecture
+
+```text
+Windows PC
+  Codex / Windows media / location / RSS / ICS / GitHub
+                         │
+                  Windows Bridge
+        collect → validate → cache → JSON V1.0
+                         │
+             Bleak + encrypted BLE GATT
+                         │
+                    H716 firmware
+        receive → verify → cache → render
+                   4.7" e-paper
 ```
 
-[文档与验收索引](docs/README.md) · [运行状态与交接](docs/HANDOFF.md) · [发布件与校验](docs/RELEASES.md) · [Bridge README](bridge/Bridge/README.md)
+The Bridge exposes a local diagnostic HTTP endpoint on `127.0.0.1:8765`; it is not the device sync channel. The H716 receives BLE notifications. No hotspot and no H716 internet connection are required.
+
+## Hardware
+
+Validated target:
+
+| Item | Value |
+| --- | --- |
+| Board | LILYGO T5-4.7-S3 **H716** |
+| MCU | ESP32-S3 |
+| Flash / PSRAM | 16 MiB / 8 MiB |
+| Display | 4.7-inch e-paper, 960 × 540, 4-level grayscale |
+| Touch | GT911 |
+| RTC | PCF8563 |
+| PC connection | USB-C data cable + Bluetooth LE |
+
+Only the H716 is validated. Other ESP32 boards, other e-paper panels, and other T5 revisions are **not claimed to be compatible**. See [Hardware](docs/HARDWARE.md).
+
+## Quick start
+
+Before you start, prepare a Windows 10/11 PC with Bluetooth LE, Python 3.11+ (3.12 recommended), and the official Codex CLI discoverable as `codex.cmd`/`codex.exe`. The current launcher requires the CLI even if you do not use every Codex page.
+
+1. **Get the hardware:** a LILYGO T5-4.7-S3 H716 and a USB-C **data** cable.
+2. **Install the firmware:** use the H716 firmware release asset (application image at `0x10000`) or build from source. See [Installation](docs/INSTALLATION.md).
+3. **Install the Bridge:** extract the Windows Bridge package and run its setup script. Python 3.11+ is required; 64-bit Python 3.12 is recommended.
+4. **Pair the device:** in Windows Bluetooth settings, add **Nivea-Ink**.
+5. **Configure data sources:** copy the provided examples into `%LOCALAPPDATA%\NiveaInk\Bridge`, create the local pairing key, and start the Bridge task.
+6. **Enjoy:** the H716 switches from the boot screen to live data after the first BLE sync.
+
+Detailed instructions: [Getting started](docs/GETTING_STARTED.md) · [Installation](docs/INSTALLATION.md) · [Configuration](docs/CONFIGURATION.md).
+
+## Downloads
+
+- **Windows Bridge:** `Nivea-Ink-Windows-Bridge.zip` (source, requirements, setup/start/stop scripts, configuration examples).
+- **H716 firmware:** `Nivea-Ink-H716-Firmware.bin` (BLE-FIX-01 application image, app0 `0x10000`).
+- **Checksums:** `SHA256SUMS.txt` with both assets.
+
+See the [GitHub Releases page](https://github.com/yapengfan/Nivea-Ink/releases).
+
+> The V0.40 binary assets are prepared and hash-verified. Public publication is **pending the project license declaration**; until then, use [Build from source](docs/BUILD_FROM_SOURCE.md). Do not treat a draft release as an open-source release.
+
+## Screenshots
+
+Real device and UI screenshots are not yet checked into this repository. The existing desktop photo contains personal usage data and is intentionally not published. We do **not** generate fake device photos.
+
+A capture list and image specifications are in [docs/images/README.md](docs/images/README.md). Contributions of real, privacy-redacted photos are welcome after that checklist is met.
+
+## Documentation
+
+| Audience | Start here |
+| --- | --- |
+| First-time user | [Getting started](docs/GETTING_STARTED.md) |
+| Hardware buyer | [Hardware](docs/HARDWARE.md) |
+| Installer | [Installation](docs/INSTALLATION.md) |
+| Configuration | [Configuration](docs/CONFIGURATION.md) |
+| Data sources | [Data sources](docs/DATA_SOURCES.md) |
+| Problem solving | [Troubleshooting](docs/TROUBLESHOOTING.md) |
+| Developer | [Build from source](docs/BUILD_FROM_SOURCE.md) |
+| FAQ | [FAQ](docs/FAQ.md) |
+| License and third-party components | [License status](docs/LICENSE-STATUS.md) |
+
+Maintainers can find the project baseline, handoff and historical verification records under [docs/README.md](docs/README.md#maintainer-and-historical-material).
+
+## Project layout
+
+```text
+firmware/nivea/          H716 application, UI, drivers, assets and host checks
+firmware/                board support, repro libraries and build scripts
+bridge/Bridge/           Windows Bridge, BLE publisher, protocol and tests
+docs/                    user guides, developer docs, images and maintainer records
+```
+
+## Status and limitations
+
+Validated:
+
+- H716 BLE-FIX-01 boot, encrypted BLE pairing, BLE reconnect and seven data modules.
+- Windows Bridge BLE production mode, single-instance background task, recovery and login startup.
+- Codex quota/usage/feed, Windows Music, Open-Meteo weather, RSS news, ICS calendar and GitHub public repository discovery.
+- Open Sans UI font and the Overview, Music, Today, Calendar and Focus page pass.
+
+Not yet claimed:
+
+- Long-term reliability, battery/energy, final enclosure, and every SYSTEM diagnostic field.
+- Compatibility with boards other than the H716.
+- A full factory-image flash path for a completely blank board; the release asset is an **application image**. See [Installation](docs/INSTALLATION.md#firmware-flash).
+- A project-wide open-source license.
+
+## Contributing
+
+- Use the issue tracker for reproducible bugs and hardware/configuration details.
+- Keep changes scoped; firmware, Bridge and protocol changes require maintainer review.
+- Never commit tokens, DPAPI keys, personal calendar URLs, location files or private configuration.
+- Read [Build from source](docs/BUILD_FROM_SOURCE.md) and [License status](docs/LICENSE-STATUS.md) before redistributing binaries.
+
+## License
+
+No project-wide license has been declared. Third-party components keep their own licenses; see [License status](docs/LICENSE-STATUS.md) and the license files under `firmware/nivea/lib`, `firmware/repro-libdeps`, and `firmware/nivea/assets/font-source`.

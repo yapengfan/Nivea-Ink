@@ -95,7 +95,7 @@ Windows 采集器 → Store 快照 → ble_publisher → BLE 分包/CRC32/ACK
 - 当前用户登录后延迟 30 秒启动；每 5 分钟 liveness；`IgnoreNew` 单实例。
 - 失败后 1 分钟重试，最多 10 次；允许电池启动、切换电池不停止、`StartWhenAvailable`。
 - 动作：仓库 `.venv\Scripts\pythonw.exe -I -B background.py <settings.json>`。
-- 工作目录：`bridge/Bridge`（当前本机为 `C:\Users\menji\.gemini\antigravity\scratch\Nivea-Ink\bridge\Bridge`；换机器需按实际部署路径调整）。
+- 工作目录：`<仓库路径>\bridge\Bridge`（按实际部署位置调整）。
 - 配置：`%LOCALAPPDATA%\NiveaInk\Bridge\settings.json`，必须 `transportMode=ble`。
 - 日志：`%LOCALAPPDATA%\NiveaInk\Bridge\logs\background.log`（launcher 事件）和 `bridge.log`（BLE/采集详细日志，均轮转）。
 
@@ -125,7 +125,7 @@ cd bridge\Bridge
 3. 从旧 CAL-EVENT-01 release 启动旧 Wi-Fi 任务：
 
 ```cmd
-C:\Users\menji\AppData\Local\NiveaInk\Releases\CAL-EVENT-01\Bridge\Manage-NiveaBridge.cmd Start
+%LOCALAPPDATA%\NiveaInk\Releases\CAL-EVENT-01\Bridge\Manage-NiveaBridge.cmd Start
 ```
 
 4. 旧 Wi-Fi 任务保持 Disabled、旧 release 完整保留；不要删除。保留 `background.log`、`bridge.log` 和任务 XML。
