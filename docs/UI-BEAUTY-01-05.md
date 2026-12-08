@@ -18,3 +18,17 @@
 - H716 独立构建已通过；候选 BIN 与 SHA-256 位于本机 `outputs/UI-BEAUTY-05/`，发布目录不纳入 Git 历史。
 
 实机刷写与屏幕验收仍按候选发布流程单独进行。
+
+---
+
+## Addendum（2026-12-08 文档同步）
+
+以上“实机刷写与屏幕验收仍按候选发布流程单独进行”是本文生成时的状态，保留为历史记录。
+
+后续 2026-12-07 已完成 UI-TYPOGRAPHY-01 与 UI-BEAUTY-05 的实际刷写和实屏验收：用户确认 Open Sans 字体效果，以及 Focus、Calendar 等目标页面正常。证据见：
+
+- `docs/baselines/Nivea-Ink-Project-Baseline-v0.40.md` 第 5.3、10 节；
+- 本机 `outputs/UI-BEAUTY-05/Verification.md`；
+- 本机 `outputs/restore-ui-beauty-05/`（3,532,912 B 写入 app0 `0x10000`，esptool 写入哈希校验通过）。
+
+本 Addendum 只更新后续实机验收状态，不覆盖原文，也不新增未经记录的测试数据或屏幕照片。

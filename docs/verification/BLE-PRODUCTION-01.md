@@ -121,3 +121,18 @@ python -B bridge.py --transport http --account --timezone UTC --lan --bind 192.1
 - 真实数据源七类均可用；Music 当前无活动曲目（state=stopped），不是缺失。
 - GitHub 不在本轮七类清单，Publisher 仍会发送已采集的 GitHub 快照；未改动其采集逻辑。
 - BLE 实机部署与长时间运行验收待下一阶段。
+
+---
+
+## Addendum（2026-12-08 文档同步）
+
+以上第 7 节“未停止现有正式 Wi-Fi Bridge、未启动新的正式 BLE 发布服务、BLE 实机部署与长时间运行验收待下一阶段”是本文生成时的任务状态，保留为历史记录。
+
+后续已由 `BLE-FINAL-CLOSEOUT-01` 完成正式切换和 BLE 生产部署：
+
+- 旧 Wi-Fi Bridge 正常停止，旧任务保持 Disabled、旧 release 保留；
+- 正式 BLE Bridge 由 `NiveaInk BLE Bridge` 计划任务运行，加密 BLE、单实例、异常恢复和登录启动已配置并验收；
+- 七类数据、GitHub 三仓库、ACK 和 H716 实屏已验收；
+- Windows 实际重启后的自动启动、BLE 重连和数据恢复已完成后续验收。
+
+证据见 `docs/verification/BLE-FINAL-CLOSEOUT-01.md`、`docs/baselines/Nivea-Ink-Project-Baseline-v0.40.md` 第 4.6、14.2 节。原文保留，不回写成后续状态。

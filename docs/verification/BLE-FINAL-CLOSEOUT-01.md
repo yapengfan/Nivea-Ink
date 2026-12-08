@@ -86,3 +86,13 @@ C:\Users\menji\AppData\Local\NiveaInk\Releases\CAL-EVENT-01\Bridge\Manage-NiveaB
 ## 6. 约束
 
 未烧录/擦除 H716；未修改固件、UI、字体、JSON Schema；未修改七类数据采集逻辑；未删除旧 Wi-Fi Bridge；未提交账号凭据或个人敏感配置；未进行无关重构。
+
+---
+
+## Addendum（2026-12-08 文档同步）
+
+以上第 5 节“实际 Windows 重启/重新登录验收仍为 PENDING”是本文生成时的状态，保留为历史记录。
+
+后续 2026-12-08 已完成实际 Windows 重启验收：`NiveaInk BLE Bridge` 登录后自动启动，BLE 自动重连并恢复数据同步，用户确认通过。证据见 `docs/baselines/Nivea-Ink-Project-Baseline-v0.40.md` 第 4.6、14.2 节。
+
+本 Addendum 不新增屏幕照片或未经记录的测试数据；原始收尾测试记录继续有效。

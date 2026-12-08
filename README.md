@@ -2,6 +2,14 @@
 
 一台在 LILYGO T5-4.7-S3 H716 上运行的个人信息终端。ESP32-S3 配备 16 MiB Flash、8 MiB PSRAM、960×540 四位灰阶电子纸、GT911 触控和 PCF8563 RTC。Windows Bridge 汇总电脑端数据，设备负责校验、缓存、导航及页面显示。
 
+## 当前状态（2026-12-08）
+
+- H716 正式固件：**BLE-FIX-01**，app0 `0x10000`，3,377,968 B，SHA-256 `2fa28e73…519697a6`。
+- Windows BLE 生产分支：**`ble-production-01`**，生产代码基线 `0f53050`；默认分支 `cal-event-01` 不是当前 BLE 生产分支。
+- 正式同步：加密 BLE GATT；JSON Schema V1.0 不变；本机 HTTP 仅 `127.0.0.1:8765` 诊断。
+- 自动启动：任务 `NiveaInk BLE Bridge`；旧 Wi-Fi 任务 Disabled，旧 release 保留回退。
+- 当前基线：[V0.40](docs/baselines/Nivea-Ink-Project-Baseline-v0.40.md)。
+
 | 目录 | 用途 |
 | --- | --- |
 | `firmware/nivea/src/` | 应用、导航、页面、显示、输入及同步 |
