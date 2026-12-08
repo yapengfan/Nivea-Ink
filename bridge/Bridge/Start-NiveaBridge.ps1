@@ -139,6 +139,10 @@ function Start-Nivea {
         $start.RedirectStandardInput = $true
         $start.UseShellExecute = $false
         $start.CreateNoWindow = $Background.IsPresent
+        # ProcessStartInfo.EnvironmentVariables is initialized lazily on some
+        # Windows PowerShell/.NET combinations; touch it before the first index
+        # assignment or the launcher fails with "Cannot index into a null array".
+        $null = $start.EnvironmentVariables
         $start.EnvironmentVariables['NIVEA_BRIDGE_PAIRING_KEY'] = $key
         if ($transport -eq 'ble') {
             Write-Host "Bridge BLE transport active on startup. Diagnostics at http://${address}:$port/. Ctrl+C stops."
