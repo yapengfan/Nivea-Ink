@@ -61,8 +61,8 @@ Bridge 启动时可用环境变量 `NIVEA_BLE_PAIR=0` 关闭系统配对，仅�
 
 ## 正式 Bridge 集成
 
-Bridge 启动后由 `ble_publisher.py` 连接设备并周期发送已采集的数据。固件广播名称为 `Nivea-Ink`；服务和分包 UUID 保持 BLE-POC-01 的定义。设备额外提供只读的日历请求特征 `4e495645-4100-4000-8000-000000000004`，Bridge 读取请求后发送对应范围结果。
+Bridge 启动后由 `ble_publisher.py` 连接设备并发送现有真实采集 Store 的快照（Codex、Music、Weather、News、Calendar）。正式模式使用 `--transport ble`；HTTP/LAN 仅作为旧固件回退，BLE 模式的本机 HTTP 只用于 Simulator/诊断。固件广播名称为 `Nivea-Ink`；服务和分包 UUID 保持 BLE-POC-01 的定义。设备额外提供只读的日历请求特征 `4e495645-4100-4000-8000-000000000004`，Bridge 读取请求后发送对应真实范围结果。
 
-本地 HTTP 服务继续为管理和诊断提供接口。H716 的同步数据由 BLE 提供。
+Publisher 只发送内容变化的 payload，断线重连后强制补发全部最新快照；连接、pairing/MTU、发送状态/时间和错误均写入日志。生产启动不使用 Demo 数据；`verify_live_sources.py` 可在不连接 H716 的情况下用真实数据源验证七类数据是否到达 Publisher。
 
 日历请求特征读取会容忍旧固件写入的尾部 NUL 填充（仅剥离末尾连续 NUL），但空数据、正文内 NUL、非法 JSON 和非对象根值仍会被拒绝。BLE-FIX-01 已在固件端改为按 `strlen` 写入，Bridge 的剥离仅作为兼容旧固件的防御措施。

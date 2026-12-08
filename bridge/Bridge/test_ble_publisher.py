@@ -2,7 +2,12 @@ import unittest
 from unittest.mock import patch
 from datetime import datetime, timezone
 from threading import RLock
+from types import SimpleNamespace
 import ble_publisher
+
+NOW = datetime(2026, 12, 8, 4, 0, tzinfo=timezone.utc)
+SEVEN = ('codex.quota', 'codex.usage', 'codex.feed', 'music.current',
+         'weather.current', 'calendar.today')
 
 class Stop:
     def __init__(self): self.done = False
@@ -50,6 +55,107 @@ class PublisherTest(unittest.TestCase):
                 )
         self.assertIn('codex.quota', [packet['type'] for packet in tx.sent])
         self.assertTrue(tx.closed)
+
+
+def packet(kind):
+    return {'type': kind, 'schemaVersion': 1, 'source': 'computer',
+            'updatedAt': NOW.isoformat(timespec='milliseconds'), 'data': {'kind': kind}}
+
+
+class ProductionStore:
+    def __init__(self):
+        self.lock = RLock()
+        self.mode = 'live'
+        self.diagnostic = {}
+        self.news = ble_publisher.news_source.envelope()
+        self.calendar_range = ('ready', '0' * 32, NOW, ())
+        self.modules = {kind: {'status': 'live', 'snapshot': packet(kind)} for kind in SEVEN}
+
+    def snapshot(self):
+        return {'mode': self.mode, 'calendarNext': None, 'errors': {},
+                'modules': {kind: dict(entry) for kind, entry in self.modules.items()}}
+
+
+class ProductionTransport:
+    def __init__(self):
+        self.is_connected = False
+        self.sent = []
+        self.closed = False
+        self.connection_status = SimpleNamespace(pairing='paired', mtu_size=517)
+        self.fail_types = set()
+        self.connects = 0
+
+    def connect(self):
+        self.connects += 1
+        self.is_connected = True
+
+    def read_calendar_request(self):
+        return {'first': 20000, 'day': 20001, 'offset': 0}
+
+    def send(self, message):
+        if message['type'] in self.fail_types:
+            raise RuntimeError('injected send failure')
+        self.sent.append(message)
+        return SimpleNamespace(msg_id=len(self.sent), length=1, crc32='0' * 8)
+
+    def close(self):
+        self.closed = True
+        self.is_connected = False
+
+
+class ProductionPublisherTest(unittest.TestCase):
+    def make(self):
+        store = ProductionStore()
+        tx = ProductionTransport()
+        publisher = ble_publisher.Publisher(store, lambda: NOW, lambda d, n: None, tx)
+        return store, tx, publisher
+
+    def test_all_seven_categories_are_published_once(self):
+        store, tx, publisher = self.make()
+        publisher.publish_once()
+        kinds = [message['type'] for message in tx.sent]
+        for kind in SEVEN + ('news.rss', 'nivea.calendar.snapshot', 'nivea.calendar.range'):
+            self.assertIn(kind, kinds)
+        self.assertEqual(len(kinds), len(set(kinds)))
+        self.assertEqual(len(kinds), 9)
+
+    def test_unchanged_snapshots_are_not_republished(self):
+        store, tx, publisher = self.make()
+        publisher.publish_once()
+        first = len(tx.sent)
+        publisher.publish_once()
+        self.assertEqual(first, 9)
+        self.assertEqual(len(tx.sent), first)
+
+    def test_changed_snapshot_is_published_alone(self):
+        store, tx, publisher = self.make()
+        publisher.publish_once()
+        tx.sent.clear()
+        store.modules['codex.quota']['snapshot']['data']['kind'] = 'changed'
+        publisher.publish_once()
+        self.assertEqual([message['type'] for message in tx.sent], ['codex.quota'])
+
+    def test_reconnect_forces_latest_resend(self):
+        store, tx, publisher = self.make()
+        publisher.publish_once()
+        tx.sent.clear()
+        tx.is_connected = False
+        with self.assertLogs(ble_publisher.log, level='WARNING'):
+            publisher.publish_once()
+        kinds = [message['type'] for message in tx.sent]
+        self.assertEqual(len(kinds), 9)
+        self.assertEqual(tx.connects, 2)
+
+    def test_failed_send_is_retried_next_round(self):
+        store, tx, publisher = self.make()
+        tx.fail_types = {'codex.quota'}
+        with self.assertLogs(ble_publisher.log, level='WARNING'):
+            publisher.publish_once()
+        self.assertNotIn('codex.quota', [message['type'] for message in tx.sent])
+        tx.fail_types.clear()
+        tx.sent.clear()
+        publisher.publish_once()
+        self.assertEqual([message['type'] for message in tx.sent], ['codex.quota'])
 
 
 if __name__ == '__main__':

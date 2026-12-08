@@ -85,10 +85,16 @@ function Start-Nivea {
     $dpapi = Join-Path $runtime '.pairing-key.dpapi'
     foreach ($f in @($python,$dpapi)) { if (!(Test-Path -LiteralPath $f -PathType Leaf)) { throw 'Runtime or existing DPAPI pairing file missing.' } }
     if ($cfg.mode -notin @('lan','loopback')) { throw 'Select lan or loopback explicitly in settings.' }
+    $transport = if ($null -ne $cfg.transportMode) { [string]$cfg.transportMode } else { 'ble' }
+    if ($transport -notin @('ble','http')) { throw 'transportMode must be ble or http.' }
     $address = '127.0.0.1'
-    # Existing LAN profiles can launch BLE on any network. A LAN diagnostic
-    # listener still requires explicit opt-in and the saved trusted WLAN.
-    if (!$Loopback -and $cfg.mode -eq 'lan' -and $cfg.lanDiagnostics -eq $true) {
+    # BLE mode publishes the device data over BLE and keeps HTTP diagnostics on
+    # loopback only. The legacy LAN data listener is explicit HTTP mode.
+    if ($transport -eq 'ble') {
+        if ($cfg.lanDiagnostics -eq $true) {
+            throw 'BLE transport cannot enable lanDiagnostics; use transportMode http for the legacy Wi-Fi path.'
+        }
+    } elseif (!$Loopback -and $cfg.mode -eq 'lan' -and $cfg.lanDiagnostics -eq $true) {
         $address = Wait-TrustedAddress $cfg
         if (!$address) { return }
     }
@@ -104,7 +110,7 @@ function Start-Nivea {
     try {
         $key = [Net.NetworkCredential]::new('', $secret).Password
         if ($key -cnotmatch '^[A-Za-z0-9_-]{24,128}$') { throw 'Invalid local pairing configuration.' }
-        $arguments = ' -B bridge.py --stop-on-stdin --account --timezone UTC --codex-exe "' + $exe + '" --port ' + $port
+        $arguments = ' -B bridge.py --stop-on-stdin --account --timezone UTC --codex-exe "' + $exe + '" --port ' + $port + ' --transport ' + $transport
         if ($cfg.assumeMissingZero -isnot [bool]) { throw 'Set assumeMissingZero explicitly to true or false.' }
         $weatherDir = Join-Path (Split-Path -Parent ([IO.Path]::GetFullPath($Settings))) 'weather'
         $arguments += ' --weather-dir "' + $weatherDir + '"'
@@ -117,10 +123,14 @@ function Start-Nivea {
         if ($CheckOnly) {
             Push-Location $PSScriptRoot
             try {
-                & $python -B -c 'import bridge, ble_transport' | Out-Null
+                if ($transport -eq 'ble') {
+                    & $python -B -c 'import bridge, ble_transport' | Out-Null
+                } else {
+                    & $python -B -c 'import bridge' | Out-Null
+                }
                 if ($LASTEXITCODE) { throw 'Bridge dependency preflight failed. Run setup.bat in this release directory.' }
             } finally { Pop-Location }
-            Write-Host 'PASS: configuration, local key, port and Python BLE dependencies.'; return
+            Write-Host "PASS: configuration, local key, port and Python $transport dependencies."; return
         }
         $start = [Diagnostics.ProcessStartInfo]::new()
         $start.FileName = $python
@@ -130,7 +140,11 @@ function Start-Nivea {
         $start.UseShellExecute = $false
         $start.CreateNoWindow = $Background.IsPresent
         $start.EnvironmentVariables['NIVEA_BRIDGE_PAIRING_KEY'] = $key
-        Write-Host "Bridge BLE synchronization active on startup. Diagnostics at http://${address}:$port/. Ctrl+C stops."
+        if ($transport -eq 'ble') {
+            Write-Host "Bridge BLE transport active on startup. Diagnostics at http://${address}:$port/. Ctrl+C stops."
+        } else {
+            Write-Host "Bridge HTTP/Wi-Fi transport active on startup. Data at http://${address}:$port/. Ctrl+C stops."
+        }
         $child = [Diagnostics.Process]::Start($start)
         try {
             if ($Background) { Write-Host 'NIVEA:child-started' }

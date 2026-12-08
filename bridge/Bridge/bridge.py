@@ -10,7 +10,7 @@ if sys.platform == 'win32':
     except ImportError:
         raise SystemExit('Windows TLS initialization failed. Run setup.bat from this Bridge release.') from None
 
-import argparse, datetime as dt, hashlib, hmac, json, math, os, pathlib, queue, secrets, shutil, subprocess, threading, time
+import argparse, datetime as dt, hashlib, hmac, json, logging, math, os, pathlib, queue, secrets, shutil, subprocess, threading, time
 import getpass, warnings
 import github_source
 import news_source
@@ -23,7 +23,9 @@ import ipaddress
 from protocol.validate import validate, stamp
 ROOT = pathlib.Path(__file__).resolve().parent
 VERSION='0.1.10'
+TRANSPORTS = ('ble', 'http')
 STOP = threading.Event()
+
 UTC=dt.timezone.utc
 TYPES=('codex.quota','codex.usage','codex.feed','music.current')
 DEMO_TYPES=TYPES
@@ -34,6 +36,26 @@ SESSION_TAIL_BYTES = 2 * 1024 * 1024
 LOCAL_USAGE_SCOPE = 'local_recent_observed_sessions'
 def now(): return dt.datetime.now(UTC)
 def iso(t): return t.astimezone(UTC).isoformat(timespec='milliseconds')
+
+def validate_transport(transport, lan, bind):
+    """Return an error string for an invalid publishing mode combination."""
+    if transport not in TRANSPORTS:
+        return 'transport must be ble or http'
+    if transport == 'ble' and lan:
+        return 'BLE mode cannot enable LAN data publishing; use --transport http for the legacy Wi-Fi path'
+    if transport == 'ble' and bind is not None and not bind.is_loopback:
+        return 'BLE mode binds HTTP diagnostics to loopback only; use --transport http for LAN'
+    return None
+
+def configure_ble_logging():
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(name)s: %(message)s'))
+    for name in ('ble_publisher', 'ble_transport'):
+        logger = logging.getLogger(name)
+        logger.setLevel(logging.INFO)
+        if not any(isinstance(existing, logging.StreamHandler) for existing in logger.handlers):
+            logger.addHandler(handler)
+        logger.propagate = False
 def packet(kind, data, at=None, **extra):
     return validate(dict(type=kind,schemaVersion=1,source='computer',updatedAt=iso(at or now()),data=data,**extra))
 def token_int(x): return type(x) is int and 0 <= x <= 9007199254740991
@@ -664,7 +686,9 @@ def handler(store,key):
     return Handler
 
 def main():
-    p=argparse.ArgumentParser(); p.add_argument('--demo',action='store_true'); p.add_argument('--account',action='store_true'); p.add_argument('--timezone',default='UTC'); p.add_argument('--assume-missing-zero',action='store_true'); p.add_argument('--codex-home',type=pathlib.Path,default=pathlib.Path(os.environ.get('CODEX_HOME',pathlib.Path.home()/'.codex'))); p.add_argument('--codex-exe',default='codex'); p.add_argument('--interval',type=int,default=120); p.add_argument('--lan',action='store_true'); p.add_argument('--port',type=int,default=8765); p.add_argument('--bind',type=ipaddress.IPv4Address); p.add_argument('--import-dir',type=pathlib.Path); p.add_argument('--calendar-source',choices=['computer','phone']); p.add_argument('--weather-provider'); p.add_argument('--weather-place'); p.add_argument('--no-media',action='store_true'); p.add_argument('--stop-on-stdin',action='store_true'); p.add_argument('--github-config',type=pathlib.Path,default=pathlib.Path(os.environ.get('LOCALAPPDATA',pathlib.Path.home()))/'NiveaInk'/'Bridge'/'github.json'); p.add_argument('--weather-dir',type=pathlib.Path); p.add_argument('--calendar-config',type=pathlib.Path); p.add_argument('--news-config',type=pathlib.Path); args=p.parse_args()
+    p=argparse.ArgumentParser(); p.add_argument('--demo',action='store_true'); p.add_argument('--account',action='store_true'); p.add_argument('--timezone',default='UTC'); p.add_argument('--assume-missing-zero',action='store_true'); p.add_argument('--codex-home',type=pathlib.Path,default=pathlib.Path(os.environ.get('CODEX_HOME',pathlib.Path.home()/'.codex'))); p.add_argument('--codex-exe',default='codex'); p.add_argument('--interval',type=int,default=120); p.add_argument('--lan',action='store_true'); p.add_argument('--port',type=int,default=8765); p.add_argument('--bind',type=ipaddress.IPv4Address); p.add_argument('--import-dir',type=pathlib.Path); p.add_argument('--calendar-source',choices=['computer','phone']); p.add_argument('--weather-provider'); p.add_argument('--weather-place'); p.add_argument('--no-media',action='store_true'); p.add_argument('--stop-on-stdin',action='store_true'); p.add_argument('--github-config',type=pathlib.Path,default=pathlib.Path(os.environ.get('LOCALAPPDATA',pathlib.Path.home()))/'NiveaInk'/'Bridge'/'github.json'); p.add_argument('--weather-dir',type=pathlib.Path); p.add_argument('--calendar-config',type=pathlib.Path); p.add_argument('--news-config',type=pathlib.Path); p.add_argument('--transport',choices=TRANSPORTS,default='ble'); args=p.parse_args()
+    transport_error = validate_transport(args.transport, args.lan, args.bind)
+    if transport_error: p.error(transport_error)
     if args.bind and not (args.bind.is_loopback or any(args.bind in ipaddress.IPv4Network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'))): p.error('bind a private interface')
     if args.bind and not args.bind.is_loopback and not args.lan: p.error('LAN bind requires --lan')
     if args.lan and not args.bind: p.error("specify the trusted private interface using --bind")
@@ -682,22 +706,28 @@ def main():
                 p.error('hidden local input unavailable; use a local secret store')
     if not 24<=len(key)<=128 or not all(ch.isascii() and (ch.isalnum() or ch in '-_') for ch in key):
         p.error('pairing key must be 24-128 URL-safe characters')
-    # Fail before starting the service if the Windows BLE runtime is missing.
-    try:
-        from ble_transport import BleTransport, TransportConfig
-    except ImportError as exc:
-        p.error(f'BLE dependencies unavailable: {exc}. Run setup.bat.')
-    # The H716 requires an encrypted bonded link. Pairing stays on unless the
-    # operator explicitly opts out for a legacy prototype device.
-    pairing = os.environ.get('NIVEA_BLE_PAIR', '1').strip().lower() not in ('0', 'false', 'no', 'off')
-    def transport_factory():
-        return BleTransport(TransportConfig(pair=pairing))
+    # Only BLE mode needs the Windows BLE runtime. The HTTP fallback must keep
+    # working on a machine without Bleak installed.
+    transport_factory = None
+    pairing = True
+    if args.transport == 'ble':
+        try:
+            from ble_transport import BleTransport, TransportConfig
+        except ImportError as exc:
+            p.error(f'BLE dependencies unavailable: {exc}. Run setup.bat.')
+        # The H716 requires an encrypted bonded link. Pairing stays on unless the
+        # operator explicitly opts out for a legacy prototype device.
+        pairing = os.environ.get('NIVEA_BLE_PAIR', '1').strip().lower() not in ('0', 'false', 'no', 'off')
+        def transport_factory():
+            return BleTransport(TransportConfig(pair=pairing))
     server=ThreadingHTTPServer((str(args.bind) if args.bind else '127.0.0.1',args.port),handler(store,key))
     workers = []
     if args.demo:
         store.mode='demo'
         demo(store,zone)
     else:
+        # Collectors are transport-independent and are created exactly once.
+        # The BLE publisher below only consumes Store; it never starts collectors.
         workers = [threading.Thread(target=collect,args=(store,args,zone),daemon=True),
                    threading.Thread(target=collect_sources,args=(store,args,STOP),daemon=True),
                    threading.Thread(target=github_source.run,args=(store,STOP,args.github_config),daemon=True)]
@@ -711,12 +741,14 @@ def main():
             workers.append(threading.Thread(target=news_source.run,args=(store,STOP,args.news_config),daemon=True))
         for worker in workers:
             worker.start()
-    import ble_publisher
-    worker = threading.Thread(
-        target=ble_publisher.run, args=(store, STOP, now, device_usage_today, transport_factory), daemon=True
-    )
-    workers.append(worker)
-    worker.start()
+    if args.transport == 'ble':
+        configure_ble_logging()
+        import ble_publisher
+        worker = threading.Thread(
+            target=ble_publisher.run, args=(store, STOP, now, device_usage_today, transport_factory), daemon=True
+        )
+        workers.append(worker)
+        worker.start()
     if args.stop_on_stdin:
         def supervise():
             # The parent owns this pipe. EOF also stops an orphaned listener.
@@ -726,9 +758,15 @@ def main():
             STOP.set()
             server.shutdown()
         threading.Thread(target=supervise,daemon=True).start()
-    print(f'Nivea Bridge {VERSION} | {store.mode} | http://{server.server_address[0]}:{server.server_port}/',flush=True)
-    if not pairing:
-        print('BLE pairing disabled by NIVEA_BLE_PAIR; the current H716 requires an encrypted link.',flush=True)
+    print(f'Nivea Bridge {VERSION} | {store.mode} | transport={args.transport} | http://{server.server_address[0]}:{server.server_port}/',flush=True)
+    if args.transport == 'ble':
+        print('BLE transport active; loopback HTTP is diagnostics/simulator only.',flush=True)
+        if args.demo:
+            print('DEMO DATA: this run is not a production live data source.',flush=True)
+        if not pairing:
+            print('BLE pairing disabled by NIVEA_BLE_PAIR; the current H716 requires an encrypted link.',flush=True)
+    else:
+        print('Legacy HTTP/Wi-Fi transport active; BLE publisher disabled.',flush=True)
     if args.lan: print('LAN enabled: trusted private network only; HTTP is not encrypted.',flush=True)
     try: server.serve_forever()
     except KeyboardInterrupt: pass

@@ -18,6 +18,20 @@ NEWS 来源配置及历史迁移参考见 [NEWS RSS 指南](README-NEWS.md)。�
 
 GitHub 模块配置见 [GitHub 配置](README-GITHUB.md)。日常入口与严格 Usage 口径见 [M5.3 启动指南](README-M5.3.md)。
 
+## 传输模式：BLE（生产）与 HTTP（回退）
+
+当前 H716 使用 BLE 生产模式。Windows 继续负责 Codex、Music、Weather、News、Calendar 的全部互联网/本机采集；H716 只通过 BLE 接收现有 V1.0 快照。
+
+- `settings.json` 新增 `"transportMode": "ble"`（缺省即 `ble`）。`Start-NiveaBridge.cmd` 会把它传给 `bridge.py --transport ble`。
+- BLE 模式的 HTTP 服务仅绑定 `127.0.0.1`，供 Simulator 和诊断使用；不接受 `--lan` 或非 loopback `--bind`，避免同一批数据同时走 LAN HTTP 与 BLE。
+- BLE Publisher 复用现有 Store 与采集线程，支持现有 Bond/加密、自动重连、ACK/CRC32/超时、重连后最新快照补发；只发送发生变化的 payload。
+- 日志会记录 `BLE connected: pairing=... mtu=...`、`BLE sent type=... status=... updatedAt=...` 及连接/发送错误。
+- 回退旧 Wi-Fi/HTTP 固件时设置 `"transportMode": "http"` 或使用 `--transport http`；该模式启用 LAN HTTP，不启动 BLE Publisher。不要同时运行旧 Wi-Fi Bridge 和新 BLE Bridge。
+- 真实数据源到 Publisher 的只读验证：在当前目录运行 `python -B verify_live_sources.py`；它读取现有生产配置和真实 Windows/Codex 数据，不使用 Demo 数据。
+- 切换前先正常停止当前 Bridge 并确认端口空闲；BLE 模式若 Windows 保留过期 Bond，先在“设置 → 蓝牙和其他设备”移除 `Nivea-Ink` 后重新配对。
+
+完整记录见 [BLE-PRODUCTION-01 验证文档](../../../docs/verification/BLE-PRODUCTION-01.md)。
+
 ## 手动前台运行与依赖
 
 1. 解包到新目录，在其中的 Bridge 文件夹内运行 `setup.bat`，确认显示 `Setup complete.`。安装器创建本版本的 .venv，安装固定版本的 truststore 和 Windows 媒体依赖，并试运行程序入口。
