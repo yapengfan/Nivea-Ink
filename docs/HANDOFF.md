@@ -21,7 +21,7 @@ Nivea Ink 是一台运行在 LILYGO T5-4.7-S3 H716 上的个人信息终端：
 | 仓库 | `yapengfan/Nivea-Ink` |
 | BLE 生产分支 | `ble-production-01` |
 | 生产代码基线 | `0f53050ff3d81d74bf407be001ebad5bf4f4ec6b`；本轮文档同步提交在其后 |
-| 默认分支 | `cal-event-01`（不是 BLE 生产分支；不要误切） |
+| 默认分支 | `ble-production-01`（2026-12-08 切换；`cal-event-01` 为历史分支） |
 | H716 固件 | BLE-FIX-01；app0 `0x10000`；3,377,968 B；SHA-256 `2fa28e73c256d0c1a2f69ac7405d79b150b1e1840f40449cdb91214f519697a6` |
 | BLE MAC | `a4:cb:8f:ef:cf:dc` |
 | BLE 链路 | LE Secure Connections、Bonding、加密 GATT；`pairing=paired`、MTU 517 |
@@ -178,4 +178,4 @@ BLE 不是单一 Agent 完成：
 4. 对应专项报告：BLE-FIX-01、BLE-PRODUCTION-01、BLE-FINAL-CLOSEOUT-01、UI-BEAUTY-01-05。
 5. `firmware/nivea/assets/README.md`、`bridge/Bridge/README.md` 和实际工作副本。
 
-不要只读摘要或按文件名推断当前状态；当前生产分支是 `ble-production-01`，默认分支 `cal-event-01` 不是生产分支。
+不要只读摘要或按文件名推断当前状态；当前生产分支是 `ble-production-01`，GitHub 默认分支也已于 2026-12-08 切换为 `ble-production-01`；`cal-event-01` 是历史分支。

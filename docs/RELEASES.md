@@ -36,9 +36,24 @@
 | BLE-FINAL-CLOSEOUT-01 | `0f53050ff3d81d74bf407be001ebad5bf4f4ec6b` | Windows 登录自动启动任务、单实例、异常恢复和日志；**Bridge 提交，不是固件** |
 | UI-TYPOGRAPHY-01 / UI-BEAUTY-05 | `30df59d54e519a0d114abae64685681eee85db0e` | Open Sans 与五页美化；独立 UI 历史，不属于 BLE 迁移 |
 
-当前生产代码基线：`ble-production-01` @ `0f53050`；本轮文档同步提交位于其后，不改变生产代码。默认分支 `cal-event-01` 不是 BLE 生产分支。
+当前生产代码基线：`ble-production-01` @ `0f53050`；文档提交在其后，不改变生产代码。GitHub 默认分支已于 2026-12-08 切换为 `ble-production-01`。
 
-## 3. 历史产物（保留）
+## 3. V0.40 公共发布包（草稿）
+
+| 项目 | 值 |
+| --- | --- |
+| 版本/标签 | `nivea-ink-v0.40` |
+| 标签目标 | `3092abd`（公开文档提交） |
+| Release 状态 | **Draft**；项目许可证未声明，不对外发布正式开源 Release |
+| `Nivea-Ink-H716-Firmware.bin` | 3,377,968 B；`2fa28e73c256d0c1a2f69ac7405d79b150b1e1840f40449cdb91214f519697a6` |
+| `Nivea-Ink-Windows-Bridge.zip` | 826,268 B；`c386377828f7009b40978078438eee2ed31e31119742419522e5572417466e81` |
+| `SHA256SUMS.txt` | 两个附件的校验清单 |
+
+发布包内容：BLE-FIX-01 应用镜像（app0 `0x10000`）；Bridge 源码、requirements、setup/start/stop/status 脚本、配置示例和用户文档。不包含 `.venv`、真实配置、日志、DPAPI 文件或私有数据。
+
+公共下载、许可证和发布状态见 [LICENSE-STATUS.md](LICENSE-STATUS.md) 与 [Installation](INSTALLATION.md)。在许可证确认前，不应把 Draft 当作正式开源 Release。
+
+## 4. 历史产物（保留）
 
 从项目工作区查找 `outputs/NIVEA-02/`；该路径相对于本 Git 仓库为 `../../outputs/NIVEA-02/`。大型发布件单独保存，Git 历史保留源码、构建资源和文档。
 
