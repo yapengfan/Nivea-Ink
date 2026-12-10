@@ -187,6 +187,7 @@ void present(uint32_t now) {
     visibleRevision = version;
     refresh.finished(millis());
     if (!different) {
+        BridgeClient::consumePageChanges(navigation.page);
         Serial.printf("[PAGE] %s / skip=unchanged sources=0x%x attempts=%u successes=%u skips=%u\n",
                       page, sources, refreshAttempts, state.refreshes, ++unchangedFrames);
         rememberPresentedRows(navigation, state);
@@ -225,6 +226,7 @@ void present(uint32_t now) {
     }
     refresh.finished(millis());
     ++state.refreshes;
+    BridgeClient::consumePageChanges(navigation.page);
     if (attempt == 1)
         logLoopStack("first_refresh_complete");
     static bool firstPartial = true;
@@ -292,6 +294,7 @@ void loop() {
         input(event, now);
     BridgeClient::poll(state, now);
     BridgeClient::pollCalendar(state, navigation, now);
+    BridgeClient::flushPageChanges(state, now);
     if (firstLoop)
         logLoopStack("first_loop_before_present");
     present(now);

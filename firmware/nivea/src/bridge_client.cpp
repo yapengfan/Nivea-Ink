@@ -27,6 +27,7 @@
 namespace BridgeClient {
 using namespace Sync;
 namespace {
+PageChanges changes; // Application task only, including Calendar replies.
 Config cfg;
 WeatherConfig::Record weather; // Immutable after worker startup.
 Receiver receiver;
@@ -601,7 +602,7 @@ void pollCalendar(ProductData &ui, const Navigation &nav, uint32_t now) {
                 rangeCache->apply(result, now);
             else
                 rangeCache->fault(key);
-ui.changed(Page::Calendar, RefreshSource::CalendarRange);
+            changes.touch(Page::Calendar, now);
         }
         free(reply.wire.body);
     }
@@ -612,8 +613,12 @@ ui.changed(Page::Calendar, RefreshSource::CalendarRange);
         rangeCache->fault(key);
     }
     const auto status = rangeCache->view(key, now).status;
-    if (lastStatus != status)
-        ui.changed(Page::Calendar);
+    if (lastStatus != status) {
+        if (currentLink == Failure || currentLink == Denied)
+            ui.changed(Page::Calendar, RefreshSource::Link);
+        else
+            changes.touch(Page::Calendar, now);
+    }
     lastStatus = status;
 }
 void poll(ProductData &ui, uint32_t now) {
@@ -625,7 +630,6 @@ void poll(ProductData &ui, uint32_t now) {
     static int previous = -1;
     int state = link.load();
     bool changed = false;
-    static PageChanges changes;
     if (state != previous) {
         bool connected = state == Paired || state == Syncing || state == Denied || state == Failure || state == Backpressure;
         ui.wifi = WiFi.status() == WL_CONNECTED ? "Connected" : "Offline";
@@ -635,11 +639,14 @@ void poll(ProductData &ui, uint32_t now) {
                 e.online = false;
         if (state == Offline || state == Joining || state == Failure || state == Denied) {
             receiver.setNewsFault(newsHttpFault(0, WiFi.status() == WL_CONNECTED));
-            changes.touch(News);
+            changes.touch(News, now);
         }
         Serial.printf("[BRIDGE] %s\n", links[state]);
         previous = state;
-ui.changed(Page::Connections, RefreshSource::Link);
+        if (state == Failure || state == Denied)
+            ui.changed(Page::Connections, RefreshSource::Link);
+        else
+            changes.touch(Page::Connections, now);
         changed = true;
     }
     static WriteWindow writes[Count];
@@ -684,7 +691,7 @@ ui.changed(Page::Connections, RefreshSource::Link);
             if (!strcmp(result, "OK")) {
                 changed = true;
                 if (contentChanged) {
-                    changes.touch(msg.slot);
+                    changes.touch(msg.slot, now);
                     if (cacheAllowed(msg.slot, fsReady, msg.size)) {
                         free(pending[msg.slot].body);
                         pending[msg.slot] = msg;
@@ -711,7 +718,7 @@ ui.changed(Page::Connections, RefreshSource::Link);
         if (was != e.online || (msg.slot == News &&
             (receiver.newsState != previousNewsState || receiver.newsFault != previousNewsFault))) {
             changed = true;
-            changes.touch(msg.slot);
+            changes.touch(msg.slot, now);
         }
     }
     for (int i = 0; i < Count; ++i) {
@@ -723,7 +730,7 @@ ui.changed(Page::Connections, RefreshSource::Link);
                 const char *label = saved ? "SPIFFS" : "Cache write failed / RAM";
                 if (strcmp(ui.githubCache, label)) {
                     ui.githubCache = label;
-                    changes.touch(GitHub);
+                    changes.touch(GitHub, now);
                 }
             }
             if (saved) {
@@ -739,7 +746,7 @@ ui.changed(Page::Connections, RefreshSource::Link);
     if (calendarMailbox && xQueueReceive(calendarMailbox, &calendar, 0) == pdTRUE) {
         view.calendarSnapshot = calendar;
         changed = true;
-        changes.touch(Calendar);
+        changes.touch(Calendar, now);
     }
     if (!received && !changed && now - lastCheck < 250)
         return;
@@ -752,7 +759,7 @@ ui.changed(Page::Connections, RefreshSource::Link);
         if (quality[i] != q) {
             quality[i] = q;
             changed = true;
-            changes.touch(Slot(i));
+            changes.touch(Slot(i), now);
         }
     }
     for (int i = 0; i < 2; ++i) {
@@ -760,25 +767,26 @@ ui.changed(Page::Connections, RefreshSource::Link);
         if (days[i] != day) {
             days[i] = day;
             changed = true;
-            changes.touch(i ? Calendar : Sync::Usage);
+            changes.touch(i ? Calendar : Sync::Usage, now);
         }
     }
     static int64_t lastResetClock = UnknownTime;
-    // A pending Quota batch already owns Overview invalidation. Project the
-    // current value immediately without scheduling an early countdown render.
-    if (changed)
-        view.update(ui, receiver, stamp, !changes.quotaPending());
-    else if (stamp != lastResetClock) {
-        view.updateReset(ui, receiver, stamp, !changes.quotaPending());
+    // Projection is current immediately. Only its physical presentation waits.
+    if (changed) {
+        if (view.update(ui, receiver, stamp, false))
+            changes.touch(Quota, now);
+    } else if (stamp != lastResetClock) {
+        if (view.updateReset(ui, receiver, stamp, false))
+            changes.touch(Quota, now);
         const auto previousNext = ui.nextAgendaAt;
         view.updateUpcoming(ui, receiver, stamp);
         if (previousNext != ui.nextAgendaAt)
-            changes.touch(Calendar);
+            changes.touch(Calendar, now);
     }
     if (state == Denied)
         usageObservation = UsageObservation{};
     if (view.updateUsageToday(ui, receiver, usageObservation, stamp)) {
-        changes.touch(Sync::Usage);
+        changes.touch(Sync::Usage, now);
         changed = true;
     }
     lastResetClock = stamp;
@@ -786,11 +794,16 @@ ui.changed(Page::Connections, RefreshSource::Link);
         Serial.printf("[SYNC] id=%u projection=%s\n", msg.id, changed ? "updated" : "unchanged");
         applied.store(msg.id);
     }
+}
+
+void flushPageChanges(ProductData &ui, uint32_t now) {
     uint32_t dirty = changes.take(now);
     if (dirty)
         Serial.printf("[SYNC] page_revision_mask=0x%x\n", unsigned(dirty));
     for (int i = 0; i < int(Page::Count); ++i)
         if (dirty & (1u << i))
-ui.changed(Page(i), RefreshSource::SyncBatch);
+            ui.changed(Page(i), RefreshSource::SyncBatch);
 }
+
+void consumePageChanges(Page page) { changes.discard(page); }
 } // namespace BridgeClient

@@ -40,6 +40,35 @@ void expect(const char *value, const char *expected) {
     }
 }
 void passed(int i) { std::cout << "R" << (i < 10 ? "0" : "") << i << " PASS\n"; }
+void refreshCoalescingTests() {
+    using Sync::PageChanges;
+    auto bit = [](Page page) { return 1u << int(page); };
+    PageChanges burst;
+    burst.touch(Quota, 100);
+    burst.touch(Feed, 500);
+    burst.touch(Page::Calendar, 800);
+    assert(!burst.take(1649));
+    assert(burst.take(1650) == (bit(Page::Overview) | bit(Page::Feed) | bit(Page::Calendar)));
+    assert(!burst.take(2000));
+
+    PageChanges stream;
+    const uint32_t start = UINT32_MAX - 999;
+    stream.touch(News, start);
+    for (uint32_t offset = 500; offset < 5000; offset += 500) {
+        stream.touch(GitHub, start + offset);
+        assert(!stream.take(start + offset));
+    }
+    stream.touch(Calendar, start + 5000);
+    assert(stream.take(start + 5000) == (bit(Page::News) | bit(Page::GitHub) | bit(Page::Today)));
+    assert(!stream.take(start + 5001));
+
+    PageChanges consumed;
+    consumed.touch(Quota, 100);
+    consumed.touch(Weather, 300);
+    consumed.discard(Page::Overview);
+    assert(consumed.take(1150) == bit(Page::Today));
+    std::cout << "PASS refresh quiet window, maximum deferral, timer wrap, one-shot batch and immediate presentation consumption\n";
+}
 void quotaBatchTests() {
     Receiver receiver;
     ProductData ui;
@@ -47,31 +76,33 @@ void quotaBatchTests() {
     PageChanges changes;
     const std::string initial = read("examples/codex.quota.json");
     const auto now = timestampMs("2026-11-28T15:02:00+08:00");
+    uint32_t mono = 100;
     auto accept = [&](const std::string &packet, const char *expected) {
         bool changed = false;
         expect(receiver.accept(packet.data(), packet.size(), Quota, Origin::Bridge, now, true,
                                false, &changed), expected);
         if (changed)
-            changes.touch(Quota);
+            changes.touch(Quota, mono);
     };
     accept(initial, "OK");
-    view.update(ui, receiver, now, !changes.quotaPending());
+    assert(view.update(ui, receiver, now, false));
     assert(!ui.revision[int(Page::Overview)] && ui.nextReset.remainingMinutes == 178);
-    assert(changes.take(5000) == (1u << int(Page::Overview)));
+    assert(changes.take(950) == (1u << int(Page::Overview)));
     accept(initial, "DUPLICATE");
-    assert(!changes.quotaPending() && changes.take(6000) == 0);
+    assert(changes.take(1000) == 0);
+    mono = 1100;
     auto refreshed = replace(initial, "15:00:00", "15:01:00");
     accept(refreshed, "OK");
     auto reset = replace(replace(refreshed, "15:01:00", "15:02:00"), "18:00:00", "18:01:00");
     accept(reset, "OK");
-    changes.touch(Weather);
-    view.update(ui, receiver, now, !changes.quotaPending());
+    changes.touch(Weather, 1300);
+    assert(view.update(ui, receiver, now, false));
     assert(ui.nextReset.remainingMinutes == 179 && ui.usage.fiveHour == 74);
     assert(!strcmp(ui.quotaStamp, "11-28 15:02") && !ui.revision[int(Page::Overview)]);
-    assert(!changes.take(9999));
-    assert(changes.take(10000) == ((1u << int(Page::Overview)) | (1u << int(Page::Today))));
-    view.updateReset(ui, receiver, now + 60000, !changes.quotaPending());
-    assert(ui.revision[int(Page::Overview)] == 1 && ui.nextReset.remainingMinutes == 178);
+    assert(!changes.take(2149));
+    assert(changes.take(2150) == ((1u << int(Page::Overview)) | (1u << int(Page::Today))));
+    assert(view.updateReset(ui, receiver, now + 60000, false));
+    assert(!ui.revision[int(Page::Overview)] && ui.nextReset.remainingMinutes == 178);
     auto invalid = replace(reset, "\"remainingPercent\": 74", "\"remainingPercent\": 110");
     bool invalidChanged = true;
     assert(strcmp(receiver.accept(invalid.data(), invalid.size(), Quota, Origin::Bridge,
@@ -373,7 +404,7 @@ void newsTests() {
     model.update(ui, rx, at);
     assert(ui.news.count == 0 && !ui.news.cached && !strcmp(ui.news.status, u8"暂无新闻"));
     PageChanges changes;
-    changes.touch(News);
+    changes.touch(News, 0);
     assert(changes.take(5000) == (1u << int(Page::News)));
     std::puts("PASS NEWS size, order, optional fields, HTTP faults, cache identity and recovery");
 }
@@ -410,6 +441,7 @@ int newsWire(const char *output, const char *freshness = nullptr) {
 } // namespace
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--quota-batch")) {
+        refreshCoalescingTests();
         quotaBatchTests();
         return 0;
     }
@@ -545,20 +577,21 @@ int main(int argc, char **argv) {
     HttpTests::run();
     std::cout << "HTTP deadline, retry, limits, framing and authentication checks PASS\n";
     Sync::PageChanges changes;
-    changes.touch(Quota);
-    changes.touch(Feed);
-    changes.touch(Feed);
-    assert(changes.take(4999) == 0);
-    assert(changes.take(5000) == ((1u << int(Page::Overview)) | (1u << int(Page::Feed))));
+    changes.touch(Quota, 0);
+    changes.touch(Feed, 100);
+    changes.touch(Feed, 150);
+    assert(changes.take(999) == 0);
+    assert(changes.take(1000) == ((1u << int(Page::Overview)) | (1u << int(Page::Feed))));
     assert(changes.take(60000) == 0);
-    changes.touch(Weather);
-    assert(changes.take(60001) == (1u << int(Page::Today)));
-    changes.touch(PhoneMusic);
-    assert(changes.take(65001) == ((1u << int(Page::Overview)) | (1u << int(Page::Music)) |
+    changes.touch(Weather, 60000);
+    assert(changes.take(60850) == (1u << int(Page::Today)));
+    changes.touch(PhoneMusic, 61000);
+    assert(changes.take(61850) == ((1u << int(Page::Overview)) | (1u << int(Page::Music)) |
                                     (1u << int(Page::Connections))));
     manifest();
     calendarConfigTests();
     newsTests();
+    refreshCoalescingTests();
     quotaBatchTests();
     weatherPolicyTests();
     ResetTests::run();
@@ -694,7 +727,7 @@ int main(int argc, char **argv) {
     std::ofstream(cachePath, std::ios::binary | std::ios::trunc).put('X');
     assert(!CacheTests::load(cachePath, false, rebooted, 7, at, GitHub));
     PageChanges githubChanges;
-    githubChanges.touch(GitHub);
+    githubChanges.touch(GitHub, 1);
     assert(githubChanges.take(5001) == (1u << int(Page::GitHub)));
     std::cout << "PASS GitHub: content watermark, TTL, isolation from NVS, size, reboot, generation, torn record, page mask.\n";
     MountTests::run();

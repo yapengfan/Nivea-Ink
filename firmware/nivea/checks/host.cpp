@@ -1,4 +1,5 @@
 #include "sync_view.h"
+#include "sync_refresh.h"
 #include <sstream>
 // Compile with the mock headers and the real product UI, display and application.
 #include <Arduino.h>
@@ -30,7 +31,22 @@ RtcReading rtc;
 } // namespace
 size_t heap_caps_get_minimum_free_size(unsigned) { return 40960; }
 size_t heap_caps_get_largest_free_block(unsigned) { return 32768; }
-namespace BridgeClient { void loadDisplayFaults(ProductData &) {} void recordDisplayFault(ProductData &ui) { ++ui.displayFaults; } void sampleDiagnostics(ProductData &) {} void begin(ProductData &) {} void poll(ProductData &,uint32_t) {} void pollCalendar(ProductData &, const Navigation &, uint32_t) {} }
+namespace BridgeClient {
+Sync::PageChanges background;
+void loadDisplayFaults(ProductData &) {}
+void recordDisplayFault(ProductData &ui) { ++ui.displayFaults; }
+void sampleDiagnostics(ProductData &) {}
+void begin(ProductData &) {}
+void poll(ProductData &, uint32_t) {}
+void pollCalendar(ProductData &, const Navigation &, uint32_t) {}
+void flushPageChanges(ProductData &ui, uint32_t now) {
+    const auto dirty = background.take(now);
+    for (int i = 0; i < int(Page::Count); ++i)
+        if (dirty & (1u << i))
+            ui.changed(Page(i), RefreshSource::SyncBatch);
+}
+void consumePageChanges(Page page) { background.discard(page); }
+}
 namespace Focus {
 Read load(Record &) { return Read::Missing; }
 bool save(const Record &) { ++focusWrites; return true; }
@@ -984,8 +1000,21 @@ void application(const char *folder) {
         data.usage.today = i * 1000;
         data.usage.fiveHour = 76 - i;
         data.usage.weekly = 40 - i;
-        // Even a reset-tagged update must fall back if other pixels changed.
-        data.changed(Page::Overview, RefreshSource::QuotaReset);
+        // A burst with both sparse and out-of-window pixels draws once, in full.
+        if (i == 1) {
+            data.nextReset = {900, 25, false};
+            BridgeClient::background.touch(Sync::Quota, ticks);
+            loop();
+            assert(draws == 5 && partialDraws == 8);
+            ticks += 400;
+            data.music.title = "Latest in batch";
+            BridgeClient::background.touch(Sync::ComputerMusic, ticks);
+            loop();
+            assert(draws == 5 && partialDraws == 8);
+            ticks += Sync::PageChanges::QuietMs;
+        } else {
+            data.changed(Page::Overview, RefreshSource::QuotaReset);
+        }
         loop();
         assert(draws == 5 + i && data.portraitIndex == i % 4);
     }
@@ -995,10 +1024,12 @@ void application(const char *folder) {
     send(InputKind::TouchSample, 1, 400, 200);
     send(InputKind::TouchSample, 0);
     assert(draws == portraitDraws + 1);
+    BridgeClient::background.touch(Page::Feed, ticks);
     send(InputKind::TouchSample, 1, 400, 200);
     send(InputKind::TouchSample, 1, 250, 205);
     send(InputKind::TouchSample, 0);
     assert(draws == portraitDraws + 2);
+    assert(BridgeClient::background.take(ticks + Sync::PageChanges::MaxWaitMs) == 0);
     send(InputKind::UserPressed, 0);
     assert(draws == portraitDraws + 2);
     ticks += 340;
