@@ -172,6 +172,68 @@ class ProductionPublisherTest(unittest.TestCase):
         publisher.publish_once()
         self.assertEqual([message['type'] for message in tx.sent], ['codex.quota'])
 
+    def test_reconnect_partial_failure_retries_only_unacknowledged_module(self):
+        store, tx, publisher = self.make()
+        self.assertEqual(publisher.publish_once(), 9)
+        tx.is_connected = False
+        tx.sent.clear()
+        tx.fail_types = {'codex.quota'}
+        with self.assertLogs(ble_publisher.log, level='WARNING'):
+            self.assertEqual(publisher.publish_once(), 8)
+        tx.fail_types.clear()
+        tx.sent.clear()
+        self.assertEqual(publisher.publish_once(), 1)
+        self.assertEqual([p['type'] for p in tx.sent], ['codex.quota'])
+        self.assertEqual(publisher.publish_once(), 0)
+
+    def test_generation_change_during_send_discards_old_ledger(self):
+        store, tx, publisher = self.make()
+        publisher.publish_once()
+        store.modules['codex.quota']['snapshot']['data']['kind'] = 'changed'
+        original = tx.send
+        def reconnect_in_send(message):
+            ack = original(message)
+            tx.connection_status = SimpleNamespace(pairing='paired', mtu_size=517,
+                                                   generation=tx.connection_status.generation + 1)
+            return ack
+        with patch.object(tx, 'send', side_effect=reconnect_in_send):
+            self.assertEqual(publisher.publish_once(), 0)
+        tx.sent.clear()
+        self.assertEqual(publisher.publish_once(), 9)
+        self.assertEqual(publisher.publish_once(), 0)
+
+    def test_music_sources_are_independent(self):
+        store, tx, publisher = self.make()
+        phone = packet('music.current')
+        phone['source'] = 'phone'
+        store.modules['music.phone'] = {'status': 'live', 'snapshot': phone}
+        self.assertEqual(publisher.publish_once(), 10)
+        music = [p for p in tx.sent if p['type'] == 'music.current']
+        self.assertEqual({p['source'] for p in music}, {'computer', 'phone'})
+        tx.sent.clear()
+        phone['data']['kind'] = 'changed phone'
+        self.assertEqual(publisher.publish_once(), 1)
+        self.assertEqual(tx.sent[0]['source'], 'phone')
+        tx.is_connected = False
+        tx.sent.clear()
+        self.assertEqual(publisher.publish_once(), 10)
+
+    def test_quota_status_only_changes_are_transmitted(self):
+        store, tx, publisher = self.make()
+        publisher.publish_once()
+        entry = store.modules['codex.quota']
+        tx.sent.clear()
+        for status in ('cached', 'stale'):
+            entry['status'] = status
+            self.assertEqual(publisher.publish_once(), 1)
+            self.assertEqual(tx.sent[-1], {'type': ble_publisher.QUOTA_SNAPSHOT,
+                             'payload': {'status': status, 'snapshot': entry['snapshot']}})
+            self.assertEqual(publisher.publish_once(), 0)
+        entry['status'] = 'live'
+        self.assertEqual(publisher.publish_once(), 1)
+        self.assertEqual(tx.sent[-1], entry['snapshot'])
+        self.assertEqual(publisher.publish_once(), 0)
+
 
 if __name__ == '__main__':
     unittest.main()

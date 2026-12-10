@@ -12,6 +12,16 @@ CALENDAR_SNAPSHOT = 'nivea.calendar.snapshot'
 USAGE_OBSERVATION = 'nivea.usage.observation'
 CALENDAR_RANGE = 'nivea.calendar.range'
 REQUEST_FIELDS = ('first', 'day', 'offset')
+QUOTA_SNAPSHOT = 'nivea.quota.snapshot'
+
+
+def _message_key(message):
+    kind = message['type']
+    if kind == QUOTA_SNAPSHOT:
+        return 'codex.quota'
+    if kind == 'music.current' and message.get('source') == 'phone':
+        return 'music.phone'
+    return kind
 
 
 def _digest(message):
@@ -31,7 +41,6 @@ class Publisher:
         self.interval = interval
         self._sent = {}
         self._meta = {}
-        self._force = True
         self._connected = False
         self._generation = None
         if getattr(store, 'mode', 'live') != 'live':
@@ -59,7 +68,13 @@ class Publisher:
                 packet = entry['snapshot']
                 if packet is None:
                     continue
-                packets.append(packet)
+                # Keep V1 packets intact. A cached/stale quota needs explicit
+                # source freshness, which the strict business schema cannot carry.
+                if packet['type'] == 'codex.quota' and entry['status'] in ('cached', 'stale'):
+                    packets.append({'type': QUOTA_SNAPSHOT, 'payload': {
+                        'status': entry['status'], 'snapshot': packet}})
+                else:
+                    packets.append(packet)
                 log.debug('BLE source type=%s status=%s updatedAt=%s',
                           packet.get('type'), entry['status'], packet.get('updatedAt'))
             if news is not None:
@@ -100,8 +115,9 @@ class Publisher:
             packet = entry['snapshot']
             if packet is None:
                 continue
-            if packet.get('type') not in meta:
-                meta[packet['type']] = (entry['status'], packet.get('updatedAt'))
+            key = _message_key(packet)
+            if key not in meta:
+                meta[key] = (entry['status'], packet.get('updatedAt'))
         if news is not None:
             meta.setdefault('news.rss', (news.get('freshness'), news.get('updatedAt')))
         self._meta = meta
@@ -110,10 +126,11 @@ class Publisher:
         unique = []
         seen = set()
         for message in messages:
-            if message['type'] in seen:
-                log.warning('BLE duplicate outbound type ignored: %s', message['type'])
+            key = _message_key(message)
+            if key in seen:
+                log.warning('BLE duplicate outbound module ignored: %s', key)
                 continue
-            seen.add(message['type'])
+            seen.add(key)
             unique.append(message)
         return unique
 
@@ -124,13 +141,23 @@ class Publisher:
         except Exception:
             return 'unknown', None
 
+    def _connection_generation(self):
+        try:
+            return self.transport.connection_status.generation
+        except Exception:
+            return None
+
+    def _same_connection(self, generation):
+        return self.transport.is_connected and self._connection_generation() == generation
+
     def publish_once(self):
-        """Send changed payloads, and all payloads immediately after a reconnect."""
+        """Track acknowledged snapshots independently for the current connection."""
         tx = self.transport
         if not tx.is_connected:
             if self._connected:
                 log.warning('BLE link lost; waiting for reconnect')
-                self._connected = False
+            self._connected = False
+            self._sent.clear()
             try:
                 tx.connect()
             except Exception as exc:
@@ -140,56 +167,59 @@ class Publisher:
                 log.warning('BLE connect did not establish a link')
                 return 0
 
-        if not self._connected:
+        generation = self._connection_generation()
+        new_connection = not self._connected or generation != self._generation
+        if new_connection:
             pairing, mtu = self._connection_summary()
-            log.info('BLE connected: pairing=%s mtu=%s', pairing, mtu)
+            log.info('BLE connected: generation=%s pairing=%s mtu=%s', generation, pairing, mtu)
             if pairing == 'unpaired':
                 log.warning('BLE link is unpaired; the H716 requires an encrypted bonded link')
-            self._force = True
+            # ACKs from a previous connection cannot suppress this connection's
+            # snapshots. Each module must earn its own new acknowledgement.
+            self._sent.clear()
             self._connected = True
-
-        try:
-            generation = self.transport.connection_status.generation
-        except Exception:
-            generation = None
-        if generation is not None:
-            if self._generation is None:
-                self._generation = generation
-            elif generation != self._generation:
-                log.info('BLE reconnected: generation=%s; resending latest snapshots',
-                         generation)
-                self._force = True
-                self._generation = generation
+            self._generation = generation
 
         messages = self.messages()
-        force = self._force
         sent = 0
         for message in messages:
-            kind = message['type']
+            if not self._same_connection(generation):
+                self._connected = False
+                self._sent.clear()
+                break
+            key = _message_key(message)
             digest = _digest(message)
-            if not force and self._sent.get(kind) == digest:
+            if self._sent.get(key) == digest:
                 continue
+            # A timeout is ambiguous: the receiver may have applied the payload.
+            # Do not retain a previous digest after attempting a different value.
+            self._sent.pop(key, None)
             try:
                 ack = tx.send(message)
             except Exception as exc:
-                log.warning('BLE send failed type=%s: %s', kind, exc)
-                if not tx.is_connected:
+                log.warning('BLE send failed module=%s: %s', key, exc)
+                if not self._same_connection(generation):
                     self._connected = False
-                    self._force = True
+                    self._sent.clear()
                     break
                 continue
-            self._sent[kind] = digest
+            # send() may internally reconnect. Never attribute its ACK to an
+            # obsolete generation; the next round starts a fresh ledger.
+            if not self._same_connection(generation):
+                self._connected = False
+                self._sent.clear()
+                break
+            self._sent[key] = digest
             sent += 1
-            status, updated = self._meta.get(kind, ('unknown', None))
-            log.info('BLE sent type=%s status=%s updatedAt=%s', kind, status, updated)
-            log.debug('BLE ACK type=%s msgId=%s len=%s crc32=%s', kind,
+            status, updated = self._meta.get(key, ('unknown', None))
+            log.info('BLE sent type=%s module=%s status=%s updatedAt=%s',
+                     message['type'], key, status, updated)
+            log.debug('BLE ACK module=%s msgId=%s len=%s crc32=%s', key,
                       getattr(ack, 'msg_id', None), getattr(ack, 'length', None),
                       getattr(ack, 'crc32', None))
-        if force and sent:
-            self._force = False
         if sent:
             log.info('BLE published %d message(s)%s', sent,
-                     ' (resend after reconnect)' if force else '')
+                     ' (resend after reconnect)' if new_connection else '')
         return sent
 
     def run(self, stop):

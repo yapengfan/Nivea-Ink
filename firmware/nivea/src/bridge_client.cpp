@@ -313,12 +313,44 @@ void pollRange(CalendarEvents::Request &last, uint32_t &lastPoll, bool reconnect
     } else
         free(r.wire.body);
 }
+// This BLE delivery callback runs inside the application task's BleServer::poll.
+bool enqueueBleReply(Reply &reply) {
+    if (xQueueSend(queue, &reply, 0) != pdTRUE) {
+        free(reply.body);
+        return false;
+    }
+    const unsigned depth = uxQueueMessagesWaiting(queue);
+    unsigned peak = queuePeak.load();
+    while (depth > peak && !queuePeak.compare_exchange_weak(peak, depth)) {}
+    return true;
+}
 // Transfer ownership to the existing main-loop Receiver queue.
 bool receiveBle(const char *data, size_t size) {
     if (!queue || !data || !size || size > 65536) return false;
     rapidjson::Document d;
     d.Parse<rapidjson::kParseValidateEncodingFlag>(data, size);
     if (d.HasParseError() || !d.IsObject() || !d.HasMember("type") || !d["type"].IsString()) return false;
+    if (d["type"] == "nivea.quota.snapshot") {
+        // Transport-only envelope. The embedded V1 quota packet still passes
+        // through the normal Receiver validation, timestamp and cache rules.
+        if (!d.HasMember("payload") || !d["payload"].IsObject()) return false;
+        const auto &p = d["payload"];
+        if (!p.HasMember("status") || !p["status"].IsString() ||
+            !(p["status"] == "live" || p["status"] == "cached" || p["status"] == "stale") ||
+            !p.HasMember("snapshot") || !p["snapshot"].IsObject()) return false;
+        const auto &packet = p["snapshot"];
+        if (!packet.HasMember("type") || packet["type"] != "codex.quota") return false;
+        rapidjson::StringBuffer serialized;
+        rapidjson::Writer<rapidjson::StringBuffer> writer(serialized);
+        packet.Accept(writer);
+        if (serialized.GetSize() > 65536) return false;
+        char *body = buffer(serialized.GetSize());
+        if (!body) return false;
+        memcpy(body, serialized.GetString(), serialized.GetSize() + 1);
+        Reply reply{Quota, body, int(serialized.GetSize()),
+                    p["status"] == "live", p["status"] == "stale", 0, 200};
+        return enqueueBleReply(reply);
+    }
     if (d["type"] == "nivea.calendar.snapshot" || d["type"] == "nivea.usage.observation") {
         if (!d.HasMember("payload") || !d["payload"].IsObject()) return false;
         rapidjson::StringBuffer serialized;
@@ -334,8 +366,7 @@ bool receiveBle(const char *data, size_t size) {
             return ok && xQueueOverwrite(calendarMailbox, &snapshot) == pdTRUE;
         }
         Reply reply{Count, body, int(serialized.GetSize()), true, false, 0, 200};
-        if (xQueueSend(queue, &reply, 0) != pdTRUE) { free(body); return false; }
-        return true;
+        return enqueueBleReply(reply);
     }
     if (d["type"] == "nivea.calendar.range") {
         if (!calendarRangeReply || !d.HasMember("payload") || !d["payload"].IsObject()) return false;
@@ -365,7 +396,7 @@ bool receiveBle(const char *data, size_t size) {
     memcpy(copy, data, size);
     copy[size] = 0;
     Reply msg{slot, copy, int(size), true, false, 0, 200};
-    if (xQueueSend(queue, &msg, 0) != pdTRUE) { free(copy); return false; }
+    if (!enqueueBleReply(msg)) return false;
     link = Paired;
     return true;
 }
