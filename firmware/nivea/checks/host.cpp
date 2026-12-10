@@ -50,26 +50,31 @@ size_t heap_caps_get_free_size(unsigned flags) {
     return 65432;
 }
 bool pipelineReady = true, failDraw = false;
+bool simulatePhaseTime = false;
 bool epd_pipeline_ready() { return pipelineReady; }
 void epd_init() {}
 void epd_poweron() {
     assert(panel.empty());
     panel = "on";
+    if (simulatePhaseTime) ticks += 2;
 }
 void epd_clear() {
     assert(panel == "on");
     panel += " clear";
+    if (simulatePhaseTime) ticks += 7;
 }
 Rect epd_full_screen() { return {960, 540}; }
 void epd_draw_grayscale_image(Rect r, uint8_t *p) {
     assert(panel == "on clear" && r.w == 960 && r.h == 540 && p == frame);
     panel += " draw";
     ++draws;
+    if (simulatePhaseTime) ticks += 11;
     if (failDraw) pipelineReady = false;
 }
 void epd_poweroff() {
     assert(panel == "on clear draw");
     panel.clear();
+    if (simulatePhaseTime) ticks += 3;
 }
 class TwoWire {};
 bool Services::begin() { return true; }
@@ -1029,6 +1034,20 @@ int main(int argc, char **argv) {
     focusPoster(argc > 1 ? argv[1] : nullptr);
     newsPage(argc > 1 ? argv[1] : nullptr, argc > 2 ? argv[2] : nullptr);
     application(argc > 1 ? argv[1] : nullptr);
+    Display timingDisplay;
+    Display::RefreshTiming timing;
+    pipelineReady = true;
+    failDraw = false;
+    assert(!timingDisplay.refresh(&timing) && !timing.started);
+    assert(timingDisplay.begin());
+    simulatePhaseTime = true;
+    ticks = UINT32_MAX - 5;
+    assert(timingDisplay.refresh(&timing) && timing.started);
+    assert(timing.clearMs == 7 && timing.grayMs == 11 && timing.totalMs == 23);
+    failDraw = true;
+    assert(!timingDisplay.refresh(&timing) && timing.started && panel.empty());
+    assert(timing.clearMs == 7 && timing.grayMs == 11 && timing.totalMs == 23);
+    std::puts("PASS refresh phase timings, millis rollover, preflight rejection and failed draw power-off");
     std::puts("PASS: pixel packing, clipping, image formats and dithering, text, 13 routes and "
               "frames, gestures, feed hit tests, RTC/data invalidation, throttle, PSRAM failures "
               "and physical clear.");

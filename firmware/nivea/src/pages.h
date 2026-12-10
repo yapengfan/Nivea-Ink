@@ -70,6 +70,13 @@ struct NewsData {
     const char *status = nullptr, *updatedAt = nullptr;
     bool cached = false;
 };
+enum class RefreshSource : uint16_t {
+    Boot = 1u << 0, Button = 1u << 1, Navigation = 1u << 2, Touch = 1u << 3,
+    Rtc = 1u << 4, FocusTick = 1u << 5, FocusCommand = 1u << 6,
+    SyncBatch = 1u << 7, Link = 1u << 8, CalendarRange = 1u << 9,
+    QuotaReset = 1u << 10, Maintenance = 1u << 11, Other = 1u << 12
+};
+
 struct ProductData {
     Focus::View focus;
     NewsData news;
@@ -117,7 +124,11 @@ struct ProductData {
     const char *log[6]{};
     unsigned logCount = 0;
     uint32_t revision[int(Page::Count)]{};
-    void changed(Page p) { ++revision[int(p)]; }
+    uint16_t refreshSources[int(Page::Count)]{};
+    void changed(Page p, RefreshSource source = RefreshSource::Other) {
+        ++revision[int(p)];
+        refreshSources[int(p)] |= uint16_t(source);
+    }
     void record(const char *message);
 };
 void drawPage(Canvas &canvas, const Navigation &nav, const ProductData &data);

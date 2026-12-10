@@ -471,7 +471,7 @@ void worker(void *) {
 }
 void invalidate(ProductData &ui) {
     for (Page p : {Page::Overview, Page::Feed, Page::Music, Page::Today, Page::GitHub, Page::News})
-        ui.changed(p);
+ui.changed(p, RefreshSource::SyncBatch);
 }
 } // namespace
 void loadDisplayFaults(ProductData &ui) {
@@ -601,7 +601,7 @@ void pollCalendar(ProductData &ui, const Navigation &nav, uint32_t now) {
                 rangeCache->apply(result, now);
             else
                 rangeCache->fault(key);
-            ui.changed(Page::Calendar);
+ui.changed(Page::Calendar, RefreshSource::CalendarRange);
         }
         free(reply.wire.body);
     }
@@ -639,7 +639,7 @@ void poll(ProductData &ui, uint32_t now) {
         }
         Serial.printf("[BRIDGE] %s\n", links[state]);
         previous = state;
-        ui.changed(Page::Connections);
+ui.changed(Page::Connections, RefreshSource::Link);
         changed = true;
     }
     static WriteWindow writes[Count];
@@ -789,6 +789,6 @@ void poll(ProductData &ui, uint32_t now) {
         Serial.printf("[SYNC] page_revision_mask=0x%x\n", unsigned(dirty));
     for (int i = 0; i < int(Page::Count); ++i)
         if (dirty & (1u << i))
-            ui.changed(Page(i));
+ui.changed(Page(i), RefreshSource::SyncBatch);
 }
 } // namespace BridgeClient

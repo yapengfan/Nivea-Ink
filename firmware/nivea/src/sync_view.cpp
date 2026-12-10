@@ -64,7 +64,7 @@ void Projection::updateReset(ProductData &ui, const Receiver &r, int64_t now) {
     if (old.localMinute != reading.localMinute || old.remainingMinutes != reading.remainingMinutes ||
         old.cached != reading.cached) {
         ui.nextReset = reading;
-        ui.changed(Page::Overview);
+ui.changed(Page::Overview, RefreshSource::QuotaReset);
     }
 }
 void Projection::updateUpcoming(ProductData &ui, const Receiver &r, int64_t now) {

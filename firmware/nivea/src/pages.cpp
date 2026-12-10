@@ -916,7 +916,7 @@ void ProductData::record(const char *message) {
         --logCount;
     }
     log[logCount++] = message;
-    changed(Page::Maintenance);
+changed(Page::Maintenance, RefreshSource::Maintenance);
 }
 void drawPage(Canvas &c, const Navigation &n, const ProductData &d) {
     const auto &route = Routes[int(n.page)];

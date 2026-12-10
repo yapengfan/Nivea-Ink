@@ -13,7 +13,11 @@ public:
     bool begin();
     void clearFrame();
     Canvas canvas() { return Canvas(frame_); }
-    bool refresh();
+    struct RefreshTiming {
+        uint32_t clearMs = 0, grayMs = 0, totalMs = 0;
+        bool started = false;
+    };
+    bool refresh(RefreshTiming *timing = nullptr);
     const uint8_t *pixels() const { return frame_; }
 
 private:

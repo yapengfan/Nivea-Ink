@@ -68,18 +68,30 @@ void Display::clearFrame()
     memset(frame_, White, FrameBytes);
 }
 
-bool Display::refresh()
+bool Display::refresh(RefreshTiming *timing)
 {
+    if (timing)
+        *timing = {};
     if (!frame_ || !epd_pipeline_ready())
         return false;
     if (firstRefresh_) {
         logHeap("before first refresh");
     }
+    const auto start = timing ? millis() : 0;
+    if (timing) timing->started = true;
     epd_poweron();
+    const auto clearStart = timing ? millis() : 0;
     // The BLACK_ON_WHITE waveform needs a white panel to replace old text.
     epd_clear();
+    const auto grayStart = timing ? millis() : 0;
     epd_draw_grayscale_image(epd_full_screen(), frame_);
+    const auto grayEnd = timing ? millis() : 0;
     epd_poweroff();
+    if (timing) {
+        timing->clearMs = grayStart - clearStart;
+        timing->grayMs = grayEnd - grayStart;
+        timing->totalMs = millis() - start;
+    }
     if (firstRefresh_) {
         firstRefresh_ = false;
         logHeap("after first refresh");

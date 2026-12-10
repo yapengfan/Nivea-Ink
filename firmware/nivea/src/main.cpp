@@ -20,6 +20,9 @@ uint32_t focusWallTick = 0;
 bool displayReady = false;
 uint32_t lastClockRead = 0, visibleRevision = 0;
 Page visiblePage = Page::Count;
+uint16_t requestedSources = uint16_t(RefreshSource::Boot);
+uint32_t refreshAttempts = 0;
+uint32_t unchangedFrames = 0;
 
 int64_t focusWall(uint32_t now) {
     return focusWallAnchor == Focus::NoWall ? Focus::NoWall : focusWallAnchor + (now - focusWallTick);
@@ -32,11 +35,11 @@ void syncFocusClock(uint32_t now) {
                           sampled <= previous && previous - sampled < 1000 ? previous : sampled;
     focusWallTick = now;
 }
-void publishFocus() {
+void publishFocus(RefreshSource source = RefreshSource::FocusTick) {
     const auto next = focus.view();
     // The daily total joins the next countdown refresh when its minute offset differs.
     if (!next.sameRefreshState(state.focus))
-        state.changed(Page::Focus);
+        state.changed(Page::Focus, source);
     state.focus = next;
 }
 
@@ -50,14 +53,14 @@ bool sameMinute(const RtcReading &a, const RtcReading &b) {
 void readClock(uint32_t now) {
     const auto next = Services::readRtc();
     if (!sameMinute(state.rtc, next)) {
-        state.changed(Page::Today);
-        state.changed(Page::Device);
+        state.changed(Page::Today, RefreshSource::Rtc);
+        state.changed(Page::Device, RefreshSource::Rtc);
     }
     if (state.rtc.valid != next.valid)
-        state.changed(Page::Hardware);
+        state.changed(Page::Hardware, RefreshSource::Rtc);
     if (!sameRtcDate(state.rtc, next)) {
-        state.changed(Page::Calendar);
-        state.changed(Page::Focus);
+        state.changed(Page::Calendar, RefreshSource::Rtc);
+        state.changed(Page::Focus, RefreshSource::Rtc);
     }
     state.rtc = next;
     lastClockRead = now;
@@ -67,6 +70,7 @@ void input(const InputEvent &event, uint32_t now) {
         gestures.cancel();
         navigation.advanceSection();
         state.record(Routes[int(navigation.page)].name);
+        requestedSources |= uint16_t(RefreshSource::Button);
         refresh.request();
         return;
     }
@@ -77,7 +81,7 @@ void input(const InputEvent &event, uint32_t now) {
             const auto command = focusAction(gesture, presentedFocus);
             if (command != Focus::Command::None) {
                 focus.command(command, now, focusWall(now));
-                publishFocus();
+                publishFocus(RefreshSource::FocusCommand);
             }
         }
         return;
@@ -86,6 +90,8 @@ void input(const InputEvent &event, uint32_t now) {
     if (interact(navigation, gesture, state)) {
         if (previousPage != navigation.page)
             state.record(Routes[int(navigation.page)].name);
+        requestedSources |= uint16_t(previousPage != navigation.page
+                                         ? RefreshSource::Navigation : RefreshSource::Touch);
         refresh.request();
     }
 }
@@ -126,18 +132,30 @@ void present(uint32_t now) {
         fingerprint = renderFrame();
     }
     const bool different = !state.refreshes || lastFrame != fingerprint;
+    const auto sources = unsigned(requestedSources | state.refreshSources[int(navigation.page)]);
+    requestedSources = 0;
+    state.refreshSources[int(navigation.page)] = 0;
+    const char *page = Routes[int(navigation.page)].name;
     lastFrame = fingerprint;
     visiblePage = navigation.page;
     visibleRevision = version;
     refresh.finished(millis());
     if (!different) {
+        Serial.printf("[PAGE] %s / skip=unchanged sources=0x%x attempts=%u successes=%u skips=%u\n",
+                      page, sources, refreshAttempts, state.refreshes, ++unchangedFrames);
         rememberPresentedRows(navigation, state);
         focusPresented = navigation.page == Page::Focus;
         if (focusPresented)
             presentedFocus = state.focus;
         return;
     }
-    if (!display.refresh()) {
+    Display::RefreshTiming timing{};
+    const auto attempt = ++refreshAttempts;
+    Serial.printf("[PAGE] %s / begin attempt=%u sources=0x%x\n", page, attempt, sources);
+    if (!display.refresh(&timing)) {
+        Serial.printf("[PAGE] %s / failed attempt=%u successes=%u started=%u clear_ms=%u gray_ms=%u total_ms=%u\n",
+                      page, attempt, state.refreshes, unsigned(timing.started),
+                      timing.clearMs, timing.grayMs, timing.totalMs);
         BridgeClient::recordDisplayFault(state);
         displayReady = false;
         state.record("Display pipeline stopped");
@@ -150,7 +168,8 @@ void present(uint32_t now) {
     focusPresented = navigation.page == Page::Focus;
     if (focusPresented)
         presentedFocus = state.focus;
-    Serial.printf("[PAGE] %s / refresh %u\n", Routes[int(navigation.page)].name, state.refreshes);
+    Serial.printf("[PAGE] %s / refresh %u attempt=%u clear_ms=%u gray_ms=%u total_ms=%u\n",
+                  page, state.refreshes, attempt, timing.clearMs, timing.grayMs, timing.totalMs);
 }
 } // namespace
 ProductData &Application::data() { return state; }
