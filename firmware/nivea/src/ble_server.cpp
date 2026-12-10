@@ -71,6 +71,11 @@ ReassemblyState g_rx;
 CompletedMessage g_completed;
 PendingAck g_pendingAck;
 ConnectionEvent g_connEvent;
+uint16_t g_connHandle = 0xffff;
+volatile uint32_t g_lastActivityMs = 0;
+bool g_connLowPower = false;
+bool g_advertisingLowPower = false;
+bool g_lowPower = false;
 
 void queueErrorAckLocked(uint16_t msgId, const char *reason) {
     rapidjson::StringBuffer sb;
@@ -150,7 +155,12 @@ void setJsonValue(NimBLECharacteristic *characteristic, const char *json) {
 
 class PocServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer *pServer, ble_gap_conn_desc *desc) override {
-        // Request lower connection interval for snappy chunk transfers.
+        g_connHandle = desc->conn_handle;
+        g_lastActivityMs = millis();
+        g_connLowPower = false;
+        g_lowPower = false;
+        NimBLEDevice::setPower(ESP_PWR_LVL_P9);
+        // Request low-latency parameters while the link is active.
         pServer->updateConnParams(desc->conn_handle, 6, 12, 0, 200);
         // A bonded peer is encrypted on reconnect; a first-time peer needs the
         // security procedure before any GATT write is accepted.
@@ -174,6 +184,8 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
     }
 
     void onDisconnect(NimBLEServer *pServer, ble_gap_conn_desc *desc) override {
+        g_connHandle = 0xffff;
+        g_connLowPower = false;
         if (xSemaphoreTake(g_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
             g_rx.reset();
             g_completed.ready = false;
@@ -184,6 +196,11 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
             g_connEvent.connHandle = desc->conn_handle;
             g_connEvent.peerAddr = NimBLEAddress(desc->peer_ota_addr).toString();
             xSemaphoreGive(g_mutex);
+        }
+        if (auto *advertising = NimBLEDevice::getAdvertising()) {
+            advertising->setMinInterval(g_lowPower ? 800 : 160);
+            advertising->setMaxInterval(g_lowPower ? 1600 : 320);
+            g_advertisingLowPower = g_lowPower;
         }
         NimBLEDevice::startAdvertising();
     }
@@ -214,6 +231,13 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
 
 class RxCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic *pCharacteristic) override {
+        g_lastActivityMs = millis();
+        if (g_connLowPower && g_server && g_connHandle != 0xffff) {
+            g_server->updateConnParams(g_connHandle, 6, 12, 0, 200);
+            g_connLowPower = false;
+            g_lowPower = false;
+            NimBLEDevice::setPower(ESP_PWR_LVL_P9);
+        }
         std::string raw = pCharacteristic->getValue();
         const auto *bytes = reinterpret_cast<const uint8_t *>(raw.data());
         const size_t len = raw.size();
@@ -359,6 +383,9 @@ void BleServer::begin(Delivery delivery) {
     NimBLEDevice::init(BlePoc::kDeviceName);
     NimBLEDevice::setMTU(517);
     NimBLEDevice::setPower(ESP_PWR_LVL_P9);
+    g_lowPower = false;
+    g_connLowPower = false;
+    g_advertisingLowPower = false;
 
     // LE Secure Connections with bonding and Just Works confirmation. The H716
     // has no keyboard, so MITM (passkey / numeric comparison) cannot be used
@@ -472,3 +499,42 @@ void BleServer::setRequest(int first, int day, int offset) {
 }
 
 bool BleServer::connected() { return g_server && g_server->getConnectedCount() > 0; }
+
+uint32_t BleServer::lastActivityMs() { return g_lastActivityMs; }
+
+void BleServer::setLowPower(bool lowPower) {
+    if (!g_server)
+        return;
+
+    g_lowPower = lowPower;
+    NimBLEDevice::setPower(lowPower ? ESP_PWR_LVL_P3 : ESP_PWR_LVL_P9);
+
+    if (connected()) {
+        if (g_connHandle != 0xffff && g_connLowPower != lowPower) {
+            // Connection interval units are 1.25 ms. Idle latency lets the
+            // controller skip several empty connection events while retaining
+            // the encrypted connection and immediate GATT wake-up.
+            g_server->updateConnParams(g_connHandle,
+                                       lowPower ? 80 : 6,
+                                       lowPower ? 160 : 12,
+                                       lowPower ? 4 : 0,
+                                       lowPower ? 600 : 200);
+            g_connLowPower = lowPower;
+        }
+        return;
+    }
+
+    if (g_advertisingLowPower == lowPower)
+        return;
+    NimBLEAdvertising *advertising = NimBLEDevice::getAdvertising();
+    if (!advertising)
+        return;
+
+    // Advertising interval units are 0.625 ms: 500-1000 ms in standby,
+    // 100-200 ms while the user is active.
+    advertising->stop();
+    advertising->setMinInterval(lowPower ? 800 : 160);
+    advertising->setMaxInterval(lowPower ? 1600 : 320);
+    advertising->start();
+    g_advertisingLowPower = lowPower;
+}

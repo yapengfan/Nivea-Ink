@@ -1,0 +1,36 @@
+name: H716 firmware build
+
+on:
+  push:
+    branches:
+      - power-mode-02
+    paths:
+      - "firmware/**"
+      - ".github/workflows/h716-firmware-build.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PlatformIO
+        run: python -m pip install --upgrade platformio
+
+      - name: Build H716 firmware
+        run: pio run -d firmware/nivea -e nivea-h716
+
+      - name: Upload H716 firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nivea-Ink-H716-power-mode-02
+          path: firmware/nivea/.pio/build/nivea-h716/firmware.bin
+          if-no-files-found: error
+          retention-days: 14

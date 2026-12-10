@@ -19,6 +19,10 @@ bool buttonPending = false;
 bool touchReady = false;
 bool wasTouched = false;
 uint32_t previousPoll = 0;
+uint32_t pollIntervalMs = PollIntervalMs;
+volatile bool touchPending = false;
+
+void IRAM_ATTR touchInterrupt() { touchPending = true; }
 }
 
 bool Input::begin(TwoWire &wire, bool busReady, int width, int height)
@@ -46,6 +50,12 @@ bool Input::begin(TwoWire &wire, bool busReady, int width, int height)
     touch.setMaxCoordinates(width, height);
     touch.setSwapXY(true);
     touch.setMirrorXY(false, true);
+    const bool irqConfigured = touch.setInterruptMode(FALLING);
+    pinMode(TOUCH_INT, INPUT_PULLUP);
+    attachInterrupt(digitalPinToInterrupt(TOUCH_INT), touchInterrupt, FALLING);
+    touchPending = true;
+    Serial.printf("[INPUT] GT911 IRQ pin=IO%d mode=%s\\n", TOUCH_INT,
+                  irqConfigured ? "falling" : "default");
     Serial.printf("[INPUT] GT911 ready at 0x%02X; IO%d configured\n", address, BUTTON_1);
     return true;
 }
@@ -61,7 +71,9 @@ bool Input::poll(InputEvent &event)
     }
 
     const uint32_t now = millis();
-    if (!touchReady || now - previousPoll < PollIntervalMs) {
+    const bool signaled = touchPending;
+    if (signaled) touchPending = false;
+    if (!touchReady || (!signaled && !wasTouched && now - previousPoll < pollIntervalMs)) {
         return false;
     }
     previousPoll = now;
@@ -84,4 +96,8 @@ bool Input::poll(InputEvent &event)
         event.points[point] = {x[point], y[point]};
     }
     return true;
+}
+void Input::setLowPower(bool enabled)
+{
+    pollIntervalMs = enabled ? 250 : PollIntervalMs;
 }

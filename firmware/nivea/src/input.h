@@ -21,4 +21,5 @@ struct InputEvent {
 namespace Input {
 bool begin(TwoWire &wire, bool busReady, int width, int height);
 bool poll(InputEvent &event);
+void setLowPower(bool enabled);
 }

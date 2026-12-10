@@ -9,6 +9,7 @@
 #include "input.h"
 #include "bridge_client.h"
 #include "clock_format.h"
+#include "power_manager.h"
 
 namespace {
 Display display;
@@ -79,6 +80,7 @@ void readClock(uint32_t now) {
     lastClockRead = now;
 }
 void input(const InputEvent &event, uint32_t now) {
+    Power::noteUserActivity(now);
     if (event.kind == InputKind::UserPressed) {
         gestures.cancel();
         navigation.advanceSection();
@@ -134,6 +136,8 @@ void present() {
     reconcileDetails(navigation, state);
     renderFrame();
     display.plan(candidatePlan, visiblePage == pageId);
+    if (candidatePlan.mode != LocalRefresh::Mode::Unchanged)
+        Power::noteWork(millis());
     const auto background = BridgeClient::pendingPageChanges(pageId) ? uint16_t(RefreshSource::SyncBatch) : 0;
     const auto sources = unsigned(requestedSources | state.refreshSources[index] | background);
     const bool partial = candidatePlan.mode == LocalRefresh::Mode::Partial;
@@ -210,6 +214,7 @@ void setup() {
     state.busReady = Services::begin();
     state.touchReady =
         Input::begin(Services::bus(), state.busReady, Display::Width, Display::Height);
+    Power::begin(millis());
     state.art = &localArt();
     state.record("Firmware V0.1 started");
     state.record(displayReady ? "Display initialized" : "Display allocation failed");
@@ -224,6 +229,7 @@ void setup() {
     state.record(state.rtc.valid ? "RTC time valid" : "RTC time unavailable");
     logLoopStack("before_ble_init");
     BridgeClient::begin(state);
+    Power::update(millis());
     logLoopStack("after_ble_init");
     present();
     logLoopStack("setup_complete");
@@ -246,6 +252,7 @@ void loop() {
     BridgeClient::poll(state, now);
     BridgeClient::pollCalendar(state, navigation, now);
     BridgeClient::flushPageChanges(state, now);
+    Power::update(now);
     if (firstLoop)
         logLoopStack("first_loop_before_present");
     present();
@@ -253,5 +260,5 @@ void loop() {
         firstLoop = false;
         logLoopStack("first_loop_complete");
     }
-    delay(1);
+    delay(Power::loopDelayMs());
 }
