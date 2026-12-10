@@ -7,6 +7,7 @@
 #include <esp_heap_caps.h>
 #include "application.h"
 #include "input.h"
+#include "power_manager.h"
 #include "display.h"
 #include "layout.h"
 #include "typography_samples.h"
@@ -150,6 +151,11 @@ bool Input::poll(InputEvent &e) {
 }
 void setup();
 void loop();
+void Power::begin(uint32_t) {}
+void Power::noteUserActivity(uint32_t) {}
+void Power::noteWork(uint32_t) {}
+void Power::update(uint32_t) {}
+uint32_t Power::loopDelayMs() { return 1; }
 
 namespace {
 void send(InputKind kind, int count, int x = 0, int y = 0) {

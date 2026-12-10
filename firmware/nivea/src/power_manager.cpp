@@ -38,7 +38,7 @@ void applyMode(Power::Mode mode) {
     const uint32_t currentCpuMHz = getCpuFrequencyMhz();
 
     if (currentCpuMHz != targetCpuMHz && !setCpuFrequencyMhz(targetCpuMHz)) {
-        Serial.printf("[POWER] CPU frequency change failed: requested=%u MHz current=%u MHz\\n",
+        Serial.printf("[POWER] CPU frequency change failed: requested=%u MHz current=%u MHz\n",
                       unsigned(targetCpuMHz), unsigned(getCpuFrequencyMhz()));
     }
 
@@ -46,7 +46,7 @@ void applyMode(Power::Mode mode) {
     BleServer::setLowPower(lowPower);
     currentMode = mode;
 
-    Serial.printf("[POWER] mode=%s cpu=%u MHz loop=%u ms touch_poll=%u ms ble=%s\\n",
+    Serial.printf("[POWER] mode=%s cpu=%u MHz loop=%u ms touch_poll=%u ms ble=%s\n",
                   modeName(mode), unsigned(getCpuFrequencyMhz()), unsigned(loopDelay(mode)),
                   lowPower ? 250u : 50u, lowPower ? "low-duty" : "active");
 }
@@ -77,7 +77,7 @@ void Power::update(uint32_t now) {
     const bool userActive = now - lastUserActivity < UserIdleMs;
     const bool workActive = hasWorkActivity && now - lastWorkActivity < BurstHoldMs;
     const uint32_t bleActivity = BleServer::lastActivityMs();
-    const bool bleActive = bleActivity != 0 && now - bleActivity < BurstHoldMs;
+    const bool bleActive = bleActivity != 0 && millis() - bleActivity < BurstHoldMs;
     const bool connected = BleServer::connected();
 
     const Mode desired = (userActive || workActive || bleActive)

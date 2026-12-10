@@ -7,6 +7,7 @@
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -71,11 +72,11 @@ ReassemblyState g_rx;
 CompletedMessage g_completed;
 PendingAck g_pendingAck;
 ConnectionEvent g_connEvent;
-uint16_t g_connHandle = 0xffff;
-volatile uint32_t g_lastActivityMs = 0;
-bool g_connLowPower = false;
-bool g_advertisingLowPower = false;
-bool g_lowPower = false;
+std::atomic<uint16_t> g_connHandle{0xffff};
+std::atomic<uint32_t> g_lastActivityMs{0};
+std::atomic<bool> g_connLowPower{false};
+std::atomic<bool> g_advertisingLowPower{false};
+std::atomic<bool> g_lowPower{false};
 
 void queueErrorAckLocked(uint16_t msgId, const char *reason) {
     rapidjson::StringBuffer sb;
@@ -200,7 +201,7 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
         if (auto *advertising = NimBLEDevice::getAdvertising()) {
             advertising->setMinInterval(g_lowPower ? 800 : 160);
             advertising->setMaxInterval(g_lowPower ? 1600 : 320);
-            g_advertisingLowPower = g_lowPower;
+            g_advertisingLowPower = g_lowPower.load();
         }
         NimBLEDevice::startAdvertising();
     }
@@ -232,12 +233,6 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
 class RxCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic *pCharacteristic) override {
         g_lastActivityMs = millis();
-        if (g_connLowPower && g_server && g_connHandle != 0xffff) {
-            g_server->updateConnParams(g_connHandle, 6, 12, 0, 200);
-            g_connLowPower = false;
-            g_lowPower = false;
-            NimBLEDevice::setPower(ESP_PWR_LVL_P9);
-        }
         std::string raw = pCharacteristic->getValue();
         const auto *bytes = reinterpret_cast<const uint8_t *>(raw.data());
         const size_t len = raw.size();
@@ -509,12 +504,13 @@ void BleServer::setLowPower(bool lowPower) {
     g_lowPower = lowPower;
     NimBLEDevice::setPower(lowPower ? ESP_PWR_LVL_P3 : ESP_PWR_LVL_P9);
 
+    const auto handle = g_connHandle.load();
     if (connected()) {
-        if (g_connHandle != 0xffff && g_connLowPower != lowPower) {
+        if (handle != 0xffff && g_connLowPower != lowPower) {
             // Connection interval units are 1.25 ms. Idle latency lets the
             // controller skip several empty connection events while retaining
             // the encrypted connection and immediate GATT wake-up.
-            g_server->updateConnParams(g_connHandle,
+            g_server->updateConnParams(handle,
                                        lowPower ? 80 : 6,
                                        lowPower ? 160 : 12,
                                        lowPower ? 4 : 0,

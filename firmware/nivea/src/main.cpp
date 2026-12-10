@@ -252,7 +252,7 @@ void loop() {
     BridgeClient::poll(state, now);
     BridgeClient::pollCalendar(state, navigation, now);
     BridgeClient::flushPageChanges(state, now);
-    Power::update(now);
+    Power::update(millis());
     if (firstLoop)
         logLoopStack("first_loop_before_present");
     present();
