@@ -24,6 +24,7 @@ uint16_t requestedSources = uint16_t(RefreshSource::Boot);
 uint32_t refreshAttempts = 0;
 uint32_t unchangedFrames = 0;
 QuotaMono::Mask visibleQuota{};
+QuotaMono::Mask visibleQuotaStamp{};
 uint64_t visibleOutsideQuota = 0;
 unsigned quotaPartials = 0;
 constexpr unsigned MaxQuotaPartials = 8;
@@ -103,6 +104,7 @@ struct RenderedFrame {
     uint64_t fingerprint = 14695981039346656037ULL;
     uint64_t outsideQuota = fingerprint;
     QuotaMono::Mask quota{};
+    QuotaMono::Mask quotaStamp{};
 };
 
 RenderedFrame renderFrame() {
@@ -111,13 +113,16 @@ RenderedFrame renderFrame() {
     drawPage(canvas, navigation, state);
     RenderedFrame frame;
     const bool overview = navigation.page == Page::Overview;
-    if (overview)
+    if (overview) {
         frame.quota = QuotaMono::rasterize(canvas);
+        frame.quotaStamp = QuotaMono::rasterize(canvas, QuotaMono::StampWindow);
+    }
     for (int y = 0; y < Display::Height; ++y) {
         for (int x = 0; x < Display::Width; x += 2) {
             const auto byte = display.pixels()[(y * Display::Width + x) / 2];
             frame.fingerprint = (frame.fingerprint ^ byte) * 1099511628211ULL;
-            if (overview && !QuotaMono::Window.contains(x, y))
+            if (overview && !QuotaMono::Window.contains(x, y) &&
+                !QuotaMono::StampWindow.contains(x, y))
                 frame.outsideQuota = (frame.outsideQuota ^ byte) * 1099511628211ULL;
         }
     }
@@ -144,9 +149,9 @@ void present(uint32_t now) {
     auto frame = renderFrame();
     const auto sources = unsigned(requestedSources | state.refreshSources[int(navigation.page)]);
     const bool partial = state.refreshes && navigation.page == Page::Overview &&
-                         visiblePage == Page::Overview && sources == unsigned(RefreshSource::QuotaReset) &&
+                         visiblePage == Page::Overview &&
                          quotaPartials < MaxQuotaPartials && frame.outsideQuota == visibleOutsideQuota &&
-                         frame.quota != visibleQuota;
+                         (frame.quota != visibleQuota || frame.quotaStamp != visibleQuotaStamp);
     const bool overviewUpdate = navigation.page == Page::Overview &&
                                 (visiblePage != Page::Overview || visibleRevision != version);
     // Compare with the currently displayed portrait first, so rotation never creates a refresh.
@@ -180,9 +185,10 @@ void present(uint32_t now) {
     bool ok;
     if (partial) {
         auto delta = QuotaMono::difference(visibleQuota, frame.quota);
-        erased = delta.removed;
-        drawn = delta.added;
-        ok = display.refreshQuota(delta, timing.totalMs);
+        auto stamp = QuotaMono::difference(visibleQuotaStamp, frame.quotaStamp);
+        erased = delta.removed + stamp.removed;
+        drawn = delta.added + stamp.added;
+        ok = display.refreshQuota(delta, timing.totalMs, &stamp);
         timing.started = timing.totalMs != 0 || ok;
     } else {
         ok = display.refresh(&timing);
@@ -202,6 +208,7 @@ void present(uint32_t now) {
     quotaPartials = partial ? quotaPartials + 1 : 0;
     if (navigation.page == Page::Overview) {
         visibleQuota = frame.quota;
+        visibleQuotaStamp = frame.quotaStamp;
         visibleOutsideQuota = frame.outsideQuota;
     }
     rememberPresentedRows(navigation, state);

@@ -68,29 +68,34 @@ void Display::clearFrame()
     memset(frame_, White, FrameBytes);
 }
 
-bool Display::refreshQuota(QuotaMono::Delta &delta, uint32_t &elapsedMs)
+bool Display::refreshQuota(const QuotaMono::Delta &delta, uint32_t &elapsedMs,
+                           const QuotaMono::Delta *stamp)
 {
     elapsedMs = 0;
-    if (!frame_ || !epd_pipeline_ready() || (!delta.removed && !delta.added))
+    const bool countdownChanged = delta.removed || delta.added;
+    const bool stampChanged = stamp && (stamp->removed || stamp->added);
+    if (!frame_ || !epd_pipeline_ready() || (!countdownChanged && !stampChanged))
         return false;
-    constexpr auto box = QuotaMono::Window;
-    constexpr Rect_t area{box.x, box.y, box.w, box.h};
     // In BLACK_ON_WHITE and WHITE_ON_WHITE, the 4-bit LUT makes 15 a
     // no-op and 0 a full waveform. Its window padding also uses 15.
-    alignas(uint32_t) uint8_t sparse[box.w * box.h / 2];
-    const auto drive = [&](const QuotaMono::Mask &mask, DrawMode_t mode) {
-        for (size_t i = 0; i < sizeof sparse; ++i) {
+    alignas(uint32_t) uint8_t sparse[QuotaMono::Mask{}.size() * 4];
+    const auto drive = [&](Box box, const QuotaMono::Mask &mask, DrawMode_t mode) {
+        for (size_t i = 0; i < size_t(box.w * box.h / 2); ++i) {
             const unsigned pair = (mask[i / 4] >> (2 * (i % 4))) & 3;
             sparse[i] = uint8_t(((pair & 1) ? 0 : 0x0f) | ((pair & 2) ? 0 : 0xf0));
         }
-        epd_draw_image(area, sparse, mode);
+        epd_draw_image({box.x, box.y, box.w, box.h}, sparse, mode);
     };
     const auto start = millis();
     epd_poweron();
     if (delta.removed)
-        drive(delta.erase, WHITE_ON_WHITE);
+        drive(QuotaMono::Window, delta.erase, WHITE_ON_WHITE);
     if (delta.added && epd_pipeline_ready())
-        drive(delta.ink, BLACK_ON_WHITE);
+        drive(QuotaMono::Window, delta.ink, BLACK_ON_WHITE);
+    if (stampChanged && stamp->removed && epd_pipeline_ready())
+        drive(QuotaMono::StampWindow, stamp->erase, WHITE_ON_WHITE);
+    if (stampChanged && stamp->added && epd_pipeline_ready())
+        drive(QuotaMono::StampWindow, stamp->ink, BLACK_ON_WHITE);
     epd_poweroff();
     elapsedMs = millis() - start;
     return epd_pipeline_ready();

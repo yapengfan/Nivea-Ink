@@ -18,9 +18,9 @@ struct Projection {
     char weatherMetrics[2][96]{}, weatherStamp[64]{};
     char forecastRange[5][32]{}, forecastRain[5][24]{};
     char overview[128]{}, feed[96]{}, music[96]{}, today[96]{}, weather[64]{};
-    void update(ProductData &, const Receiver &, int64_t now);
+    void update(ProductData &, const Receiver &, int64_t now, bool notifyReset = true);
     void updateUpcoming(ProductData &, const Receiver &, int64_t now);
-    void updateReset(ProductData &, const Receiver &, int64_t now);
+    void updateReset(ProductData &, const Receiver &, int64_t now, bool notify = true);
     bool updateUsageToday(ProductData &, const Receiver &, const UsageObservation &, int64_t now);
 };
 } // namespace Sync

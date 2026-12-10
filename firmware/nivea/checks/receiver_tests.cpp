@@ -40,6 +40,49 @@ void expect(const char *value, const char *expected) {
     }
 }
 void passed(int i) { std::cout << "R" << (i < 10 ? "0" : "") << i << " PASS\n"; }
+void quotaBatchTests() {
+    Receiver receiver;
+    ProductData ui;
+    Projection view;
+    PageChanges changes;
+    const std::string initial = read("examples/codex.quota.json");
+    const auto now = timestampMs("2026-11-28T15:02:00+08:00");
+    auto accept = [&](const std::string &packet, const char *expected) {
+        bool changed = false;
+        expect(receiver.accept(packet.data(), packet.size(), Quota, Origin::Bridge, now, true,
+                               false, &changed), expected);
+        if (changed)
+            changes.touch(Quota);
+    };
+    accept(initial, "OK");
+    view.update(ui, receiver, now, !changes.quotaPending());
+    assert(!ui.revision[int(Page::Overview)] && ui.nextReset.remainingMinutes == 178);
+    assert(changes.take(5000) == (1u << int(Page::Overview)));
+    accept(initial, "DUPLICATE");
+    assert(!changes.quotaPending() && changes.take(6000) == 0);
+    auto refreshed = replace(initial, "15:00:00", "15:01:00");
+    accept(refreshed, "OK");
+    auto reset = replace(replace(refreshed, "15:01:00", "15:02:00"), "18:00:00", "18:01:00");
+    accept(reset, "OK");
+    changes.touch(Weather);
+    view.update(ui, receiver, now, !changes.quotaPending());
+    assert(ui.nextReset.remainingMinutes == 179 && ui.usage.fiveHour == 74);
+    assert(!strcmp(ui.quotaStamp, "11-28 15:02") && !ui.revision[int(Page::Overview)]);
+    assert(!changes.take(9999));
+    assert(changes.take(10000) == ((1u << int(Page::Overview)) | (1u << int(Page::Today))));
+    view.updateReset(ui, receiver, now + 60000, !changes.quotaPending());
+    assert(ui.revision[int(Page::Overview)] == 1 && ui.nextReset.remainingMinutes == 178);
+    auto invalid = replace(reset, "\"remainingPercent\": 74", "\"remainingPercent\": 110");
+    bool invalidChanged = true;
+    assert(strcmp(receiver.accept(invalid.data(), invalid.size(), Quota, Origin::Bridge,
+                                  now, true, false, &invalidChanged), "OK"));
+    assert(!invalidChanged);
+    auto missing = replace(reset, "\"remainingPercent\": 74,", "");
+    assert(strcmp(receiver.accept(missing.data(), missing.size(), Quota, Origin::Bridge,
+                                  now, true, false, &invalidChanged), "OK"));
+    assert(!invalidChanged);
+    std::cout << "PASS Quota packets, duplicate, refreshed stamp, merged reset and Weather, invalid and missing fields\n";
+}
 void weatherPolicyTests() {
     using namespace WeatherConfig;
     struct MemoryNvs {
@@ -366,6 +409,10 @@ int newsWire(const char *output, const char *freshness = nullptr) {
 }
 } // namespace
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--quota-batch")) {
+        quotaBatchTests();
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--news-check")) {
         newsTests();
         return 0;
@@ -512,6 +559,7 @@ int main(int argc, char **argv) {
     manifest();
     calendarConfigTests();
     newsTests();
+    quotaBatchTests();
     weatherPolicyTests();
     ResetTests::run();
     auto quota = read("examples/codex.quota.json"), usage = read("examples/codex.usage.json");

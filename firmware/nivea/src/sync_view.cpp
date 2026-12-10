@@ -44,7 +44,7 @@ bool Projection::updateUsageToday(ProductData &ui, const Receiver &r,
     ui.localTodayTokens = tokens;
     return true;
 }
-void Projection::updateReset(ProductData &ui, const Receiver &r, int64_t now) {
+void Projection::updateReset(ProductData &ui, const Receiver &r, int64_t now, bool notify) {
     ResetReading reading;
     const auto &entry = r.entries[Quota];
     const auto quality = r.quality(Quota, now);
@@ -64,7 +64,8 @@ void Projection::updateReset(ProductData &ui, const Receiver &r, int64_t now) {
     if (old.localMinute != reading.localMinute || old.remainingMinutes != reading.remainingMinutes ||
         old.cached != reading.cached) {
         ui.nextReset = reading;
-ui.changed(Page::Overview, RefreshSource::QuotaReset);
+        if (notify)
+            ui.changed(Page::Overview, RefreshSource::QuotaReset);
     }
 }
 void Projection::updateUpcoming(ProductData &ui, const Receiver &r, int64_t now) {
@@ -96,8 +97,8 @@ void Projection::updateUpcoming(ProductData &ui, const Receiver &r, int64_t now)
         ui.nextAgendaTime = nextAgendaTime;
     }
 }
-void Projection::update(ProductData &ui, const Receiver &r, int64_t now) {
-    updateReset(ui, r, now);
+void Projection::update(ProductData &ui, const Receiver &r, int64_t now, bool notifyReset) {
+    updateReset(ui, r, now, notifyReset);
     beijingTime(r.entries[Quota].packet ? (*r.entries[Quota].packet)["updatedAt"].GetString() : nullptr, quotaTime);
     ui.quotaStamp = r.entries[Quota].packet ? quotaTime : nullptr;
     ui.quotaQuality = r.entries[Quota].packet ? label(r.quality(Quota, now)) : "no_data";

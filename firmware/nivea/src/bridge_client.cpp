@@ -764,10 +764,12 @@ ui.changed(Page::Connections, RefreshSource::Link);
         }
     }
     static int64_t lastResetClock = UnknownTime;
+    // A pending Quota batch already owns Overview invalidation. Project the
+    // current value immediately without scheduling an early countdown render.
     if (changed)
-        view.update(ui, receiver, stamp);
+        view.update(ui, receiver, stamp, !changes.quotaPending());
     else if (stamp != lastResetClock) {
-        view.updateReset(ui, receiver, stamp);
+        view.updateReset(ui, receiver, stamp, !changes.quotaPending());
         const auto previousNext = ui.nextAgendaAt;
         view.updateUpcoming(ui, receiver, stamp);
         if (previousNext != ui.nextAgendaAt)

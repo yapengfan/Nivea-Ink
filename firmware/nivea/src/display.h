@@ -19,7 +19,8 @@ public:
         bool started = false;
     };
     bool refresh(RefreshTiming *timing = nullptr);
-    bool refreshQuota(QuotaMono::Delta &delta, uint32_t &elapsedMs);
+    bool refreshQuota(const QuotaMono::Delta &delta, uint32_t &elapsedMs,
+                      const QuotaMono::Delta *stamp = nullptr);
     const uint8_t *pixels() const { return frame_; }
 
 private:

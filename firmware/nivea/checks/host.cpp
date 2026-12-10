@@ -83,11 +83,28 @@ void epd_poweroff() {
 }
 void epd_draw_image(Rect_t area, uint8_t *pixels, DrawMode_t mode) {
     const auto box = QuotaMono::Window;
-    assert(area.x == box.x && area.y == box.y && area.w == box.w && area.h == box.h);
+    const auto stamp = QuotaMono::StampWindow;
+    assert((area.x == box.x && area.y == box.y && area.w == box.w && area.h == box.h) ||
+           (area.x == stamp.x && area.y == stamp.y && area.w == stamp.w && area.h == stamp.h));
     assert(panel == "on" || panel == "on mono");
-    if (panel == "on") ++partialDraws;
+    if (panel == "on") {
+        ++partialDraws;
+        Canvas oldFrame(paper), newFrame(frame);
+        int countdownPixels = 0, stampPixels = 0;
+        for (int y = 0; y < Canvas::Height; ++y) {
+            for (int x = 0; x < Canvas::Width; ++x) {
+                if (oldFrame.sample(x, y) == newFrame.sample(x, y))
+                    continue;
+                assert(box.contains(x, y) || stamp.contains(x, y));
+                if (box.contains(x, y))
+                    ++countdownPixels;
+                else
+                    ++stampPixels;
+            }
+        }
+        std::printf("Quota frame delta countdown=%d stamp=%d outside=0\n", countdownPixels, stampPixels);
+    }
     if (mode == WHITE_ON_WHITE) {
-        assert(panel == "on");
         ++erasePasses;
     } else {
         assert(mode == BLACK_ON_WHITE);
@@ -920,16 +937,27 @@ void application(const char *folder) {
     const auto resetSuccesses = data.refreshes;
     // Simulate clock projections, independent of the RTC mock's initial date.
     data.nextReset = {900, 48, false};
-    auto showReset = [&] {
+    auto showReset = [&](RefreshSource source = RefreshSource::QuotaReset) {
         ticks += 500;
-        data.changed(Page::Overview, RefreshSource::QuotaReset);
+        data.changed(Page::Overview, source);
         loop();
     };
+    data.quotaStamp = "12-01 08:30";
     showReset(); // Target time and status outside the mono window change.
     assert(draws == resetDraws + 1 && partialDraws == 0);
     for (const int minutes : {47, 46, 6000, 5999, 60, 59, 41, 40}) {
-        data.nextReset.remainingMinutes = minutes;
-        showReset();
+        if (minutes != 59)
+            data.nextReset.remainingMinutes = minutes;
+        else
+            data.quotaStamp = "12-01 08:32"; // Stamp alone.
+        if (minutes == 46)
+            data.changed(Page::Today, RefreshSource::SyncBatch);
+        if (minutes == 47) {
+            data.quotaStamp = "12-01 08:31";
+            data.changed(Page::Overview, RefreshSource::QuotaReset);
+        }
+        showReset(minutes == 47 || minutes == 46 || minutes == 59
+                      ? RefreshSource::SyncBatch : RefreshSource::QuotaReset);
     }
     assert(draws == resetDraws + 1 && partialDraws == 8 && erasePasses > 0 && inkPasses > 0);
     data.nextReset.remainingMinutes = 39;
@@ -939,6 +967,7 @@ void application(const char *folder) {
     showReset(); // WAITING FOR SYNC extends outside the window.
     assert(draws == resetDraws + 3 && partialDraws == 8);
     data.nextReset = {};
+    data.quotaStamp = nullptr;
     showReset();
     assert(draws == resetDraws + 4 && partialDraws == 8);
     assert(data.refreshes == resetSuccesses + 12 && data.portraitIndex == 0);
@@ -953,6 +982,8 @@ void application(const char *folder) {
     for (unsigned i = 1; i <= 4; ++i) {
         ticks += 500;
         data.usage.today = i * 1000;
+        data.usage.fiveHour = 76 - i;
+        data.usage.weekly = 40 - i;
         // Even a reset-tagged update must fall back if other pixels changed.
         data.changed(Page::Overview, RefreshSource::QuotaReset);
         loop();
