@@ -14,8 +14,8 @@ constexpr size_t Stride = Window.w / 8;
 using Mask = std::array<uint8_t, Stride * Window.h>;
 static_assert(StampWindow.w * StampWindow.h / 8 <= Mask{}.size(), "Stamp fits the same mask storage");
 
-inline Mask rasterize(Canvas canvas, Box box = Window) {
-    Mask black{};
+inline void rasterize(Canvas canvas, Box box, Mask &black) {
+    black.fill(0);
     for (int row = 0; row < box.h; ++row) {
         for (int col = 0; col < box.w; ++col) {
             const int x = box.x + col, y = box.y + row;
@@ -25,7 +25,6 @@ inline Mask rasterize(Canvas canvas, Box box = Window) {
                 black[row * (box.w / 8) + col / 8] |= uint8_t(1u << (col % 8));
         }
     }
-    return black;
 }
 
 struct Delta {
@@ -33,8 +32,9 @@ struct Delta {
     unsigned removed = 0, added = 0;
 };
 
-inline Delta difference(const Mask &visible, const Mask &next) {
-    Delta delta;
+inline void difference(const Mask &visible, const Mask &next, Delta &delta) {
+    delta.removed = 0;
+    delta.added = 0;
     for (size_t i = 0; i < visible.size(); ++i) {
         const auto erase = uint8_t(visible[i] & ~next[i]);
         const auto ink = uint8_t(next[i] & ~visible[i]);
@@ -45,6 +45,5 @@ inline Delta difference(const Mask &visible, const Mask &next) {
             delta.added += (ink & bit) != 0;
         }
     }
-    return delta;
 }
 } // namespace QuotaMono

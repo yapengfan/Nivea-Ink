@@ -1138,12 +1138,14 @@ int main(int argc, char **argv) {
     auto canvas = timingDisplay.canvas();
     canvas.pixel(window.x, window.y, 0);
     canvas.pixel(window.x + window.w, window.y, 9); // Immediately outside.
-    const auto oldMask = QuotaMono::rasterize(canvas);
+    QuotaMono::Mask oldMask{}, newMask{};
+    QuotaMono::Delta edges;
+    QuotaMono::rasterize(canvas, window, oldMask);
     assert(timingDisplay.refresh());
     canvas.pixel(window.x, window.y, 15);
     canvas.pixel(window.x + window.w - 1, window.y + window.h - 1, 0);
-    const auto newMask = QuotaMono::rasterize(canvas);
-    auto edges = QuotaMono::difference(oldMask, newMask);
+    QuotaMono::rasterize(canvas, window, newMask);
+    QuotaMono::difference(oldMask, newMask, edges);
     assert(edges.removed == 1 && edges.added == 1);
     uint32_t elapsed = 0;
     assert(timingDisplay.refreshQuota(edges, elapsed));

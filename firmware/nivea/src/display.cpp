@@ -78,7 +78,9 @@ bool Display::refreshQuota(const QuotaMono::Delta &delta, uint32_t &elapsedMs,
         return false;
     // In BLACK_ON_WHITE and WHITE_ON_WHITE, the 4-bit LUT makes 15 a
     // no-op and 0 a full waveform. Its window padding also uses 15.
-    alignas(uint32_t) uint8_t sparse[QuotaMono::Mask{}.size() * 4];
+    // Only the application task calls this, and the driver joins its workers
+    // before returning. Reuse the buffer across windows and refreshes.
+    alignas(uint32_t) static uint8_t sparse[QuotaMono::Mask{}.size() * 4];
     const auto drive = [&](Box box, const QuotaMono::Mask &mask, DrawMode_t mode) {
         for (size_t i = 0; i < size_t(box.w * box.h / 2); ++i) {
             const unsigned pair = (mask[i / 4] >> (2 * (i % 4))) & 3;

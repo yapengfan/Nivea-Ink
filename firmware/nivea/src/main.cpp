@@ -1,5 +1,9 @@
 #include <Arduino.h>
 #include <esp_heap_caps.h>
+#if defined(ARDUINO_ARCH_ESP32)
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
 #include "application.h"
 #include "display.h"
 #include "input.h"
@@ -20,6 +24,15 @@ uint32_t focusWallTick = 0;
 bool displayReady = false;
 uint32_t lastClockRead = 0, visibleRevision = 0;
 Page visiblePage = Page::Count;
+
+void logLoopStack(const char *stage) {
+#if defined(ARDUINO_ARCH_ESP32)
+    const auto free = uxTaskGetStackHighWaterMark(nullptr);
+    Serial.printf("[STACK] loopTask stage=%s min_free_bytes=%u\n", stage, unsigned(free));
+#else
+    (void)stage;
+#endif
+}
 uint16_t requestedSources = uint16_t(RefreshSource::Boot);
 uint32_t refreshAttempts = 0;
 uint32_t unchangedFrames = 0;
@@ -101,21 +114,26 @@ void input(const InputEvent &event, uint32_t now) {
     }
 }
 struct RenderedFrame {
-    uint64_t fingerprint = 14695981039346656037ULL;
-    uint64_t outsideQuota = fingerprint;
+    uint64_t fingerprint = 0;
+    uint64_t outsideQuota = 0;
     QuotaMono::Mask quota{};
     QuotaMono::Mask quotaStamp{};
 };
 
-RenderedFrame renderFrame() {
+// Scratch for the single application presenter. Visible masks remain separate
+// and are committed only after the physical driver succeeds.
+RenderedFrame candidateFrame;
+QuotaMono::Delta quotaDelta, stampDelta;
+
+void renderFrame(RenderedFrame &frame) {
     display.clearFrame();
     auto canvas = display.canvas();
     drawPage(canvas, navigation, state);
-    RenderedFrame frame;
+    frame.fingerprint = frame.outsideQuota = 14695981039346656037ULL;
     const bool overview = navigation.page == Page::Overview;
     if (overview) {
-        frame.quota = QuotaMono::rasterize(canvas);
-        frame.quotaStamp = QuotaMono::rasterize(canvas, QuotaMono::StampWindow);
+        QuotaMono::rasterize(canvas, QuotaMono::Window, frame.quota);
+        QuotaMono::rasterize(canvas, QuotaMono::StampWindow, frame.quotaStamp);
     }
     for (int y = 0; y < Display::Height; ++y) {
         for (int x = 0; x < Display::Width; x += 2) {
@@ -126,7 +144,6 @@ RenderedFrame renderFrame() {
                 frame.outsideQuota = (frame.outsideQuota ^ byte) * 1099511628211ULL;
         }
     }
-    return frame;
 }
 void present(uint32_t now) {
     const uint32_t version = state.revision[int(navigation.page)];
@@ -146,7 +163,8 @@ void present(uint32_t now) {
     }
     reconcileDetails(navigation, state);
     static uint64_t lastFrame = 0;
-    auto frame = renderFrame();
+    auto &frame = candidateFrame;
+    renderFrame(frame);
     const auto sources = unsigned(requestedSources | state.refreshSources[int(navigation.page)]);
     const bool partial = state.refreshes && navigation.page == Page::Overview &&
                          visiblePage == Page::Overview &&
@@ -158,7 +176,7 @@ void present(uint32_t now) {
     if (!partial && state.refreshes && lastFrame != frame.fingerprint && overviewUpdate &&
         state.art && state.art->alternates && state.art->alternateCount) {
         state.portraitIndex = state.portraitIndex < state.art->alternateCount ? state.portraitIndex + 1 : 0;
-        frame = renderFrame();
+        renderFrame(frame);
     }
     const bool different = !state.refreshes || lastFrame != frame.fingerprint;
     requestedSources = 0;
@@ -179,16 +197,18 @@ void present(uint32_t now) {
     }
     Display::RefreshTiming timing{};
     const auto attempt = ++refreshAttempts;
+    if (attempt == 1)
+        logLoopStack("first_refresh_before_driver");
     Serial.printf("[PAGE] %s / begin attempt=%u sources=0x%x mode=%s\n",
                   page, attempt, sources, partial ? "quota_sparse" : "full");
     unsigned erased = 0, drawn = 0;
     bool ok;
     if (partial) {
-        auto delta = QuotaMono::difference(visibleQuota, frame.quota);
-        auto stamp = QuotaMono::difference(visibleQuotaStamp, frame.quotaStamp);
-        erased = delta.removed + stamp.removed;
-        drawn = delta.added + stamp.added;
-        ok = display.refreshQuota(delta, timing.totalMs, &stamp);
+        QuotaMono::difference(visibleQuota, frame.quota, quotaDelta);
+        QuotaMono::difference(visibleQuotaStamp, frame.quotaStamp, stampDelta);
+        erased = quotaDelta.removed + stampDelta.removed;
+        drawn = quotaDelta.added + stampDelta.added;
+        ok = display.refreshQuota(quotaDelta, timing.totalMs, &stampDelta);
         timing.started = timing.totalMs != 0 || ok;
     } else {
         ok = display.refresh(&timing);
@@ -205,6 +225,13 @@ void present(uint32_t now) {
     }
     refresh.finished(millis());
     ++state.refreshes;
+    if (attempt == 1)
+        logLoopStack("first_refresh_complete");
+    static bool firstPartial = true;
+    if (partial && firstPartial) {
+        firstPartial = false;
+        logLoopStack("first_partial_complete");
+    }
     quotaPartials = partial ? quotaPartials + 1 : 0;
     if (navigation.page == Page::Overview) {
         visibleQuota = frame.quota;
@@ -223,6 +250,7 @@ void present(uint32_t now) {
 ProductData &Application::data() { return state; }
 void setup() {
     Serial.begin(115200);
+    logLoopStack("setup_enter");
     BridgeClient::loadDisplayFaults(state);
     displayReady = display.begin();
     if (!displayReady) BridgeClient::recordDisplayFault(state);
@@ -241,10 +269,16 @@ void setup() {
     focus.restore(stored, record, now, focusWall(now));
     publishFocus();
     state.record(state.rtc.valid ? "RTC time valid" : "RTC time unavailable");
+    logLoopStack("before_ble_init");
     BridgeClient::begin(state);
+    logLoopStack("after_ble_init");
     present(millis());
+    logLoopStack("setup_complete");
 }
 void loop() {
+    static bool firstLoop = true;
+    if (firstLoop)
+        logLoopStack("first_loop_enter");
     const auto now = millis();
     focus.tick(now, focusWall(now));
     if (now - lastClockRead >= 1000) {
@@ -258,6 +292,12 @@ void loop() {
         input(event, now);
     BridgeClient::poll(state, now);
     BridgeClient::pollCalendar(state, navigation, now);
+    if (firstLoop)
+        logLoopStack("first_loop_before_present");
     present(now);
+    if (firstLoop) {
+        firstLoop = false;
+        logLoopStack("first_loop_complete");
+    }
     delay(1);
 }
