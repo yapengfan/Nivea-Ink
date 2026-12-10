@@ -624,7 +624,14 @@ void pollCalendar(ProductData &ui, const Navigation &nav, uint32_t now) {
 void poll(ProductData &ui, uint32_t now) {
     provisioning();
     BleServer::poll();
-    if (link.load() != Failure) link = BleServer::connected() ? Paired : Offline;
+    const bool bleConnected = BleServer::connected();
+    const char *bleStatus = bleConnected ? "Connected" :
+                            BleServer::ready() ? "Disconnected" : "Not initialized";
+    if (strcmp(ui.bleStatus, bleStatus)) {
+        ui.bleStatus = bleStatus;
+        changes.touch(Page::Connections, now);
+    }
+    if (link.load() != Failure) link = bleConnected ? Paired : Offline;
     if (!cfg.generation)
         return;
     static int previous = -1;

@@ -494,6 +494,7 @@ void BleServer::setRequest(int first, int day, int offset) {
 }
 
 bool BleServer::connected() { return g_server && g_server->getConnectedCount() > 0; }
+bool BleServer::ready() { return g_server && g_rxChar && g_ackChar && g_requestChar; }
 
 uint32_t BleServer::lastActivityMs() { return g_lastActivityMs; }
 

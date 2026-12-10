@@ -96,6 +96,9 @@ struct ProductData {
     const char *quotaStamp = nullptr;
     const char *footer[int(Page::Count)]{};
     const char *wifi = "Not configured", *bridge = "Not connected";
+    const char *bleStatus = "Not initialized";
+    const char *powerMode = "--", *buildStamp = "--";
+    unsigned cpuMHz = 0, flashBytes = 0, psramBytes = 0;
     const char *agenda = nullptr, *weather = nullptr;
     Text nextAgenda;
     int64_t nextAgendaAt = 0;

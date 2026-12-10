@@ -90,3 +90,5 @@ void Power::update(uint32_t now) {
 uint32_t Power::loopDelayMs() {
     return loopDelay(currentMode);
 }
+
+const char *Power::modeLabel() { return modeName(currentMode); }

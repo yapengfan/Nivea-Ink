@@ -2,6 +2,7 @@
 #include "pages.h"
 #include "local_refresh.h"
 #include "layout.h"
+#include "firmware_version.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -727,45 +728,53 @@ void life(Canvas &c, const Navigation &n, const ProductData &d) {
         focusPage(c, d.focus);
     }
 }
+constexpr int SystemHardwareFields = 12;
 void systemPage(Canvas &c, const Navigation &n, const ProductData &d) {
-    char buffer[64];
+    char buffer[128];
     switch (n.page) {
     case Page::Device:
         row(c, 0, u8"设备型号", "LILYGO T5-4.7-S3 / H716");
-        row(c, 1, u8"固件版本", "Nivea Ink V0.1 / M7 W2/W3");
+        row(c, 1, u8"固件版本", Firmware::Version);
+        row(c, 2, "Build", d.buildStamp);
+        std::snprintf(buffer, sizeof buffer, "%s / %u MHz", d.powerMode, d.cpuMHz);
+        row(c, 3, "Power / CPU snapshot", d.cpuMHz ? buffer : "--");
         clockText(d.rtc, buffer, sizeof buffer);
-        row(c, 2, u8"实时时钟", buffer);
+        row(c, 4, u8"实时时钟", buffer);
         std::snprintf(buffer, sizeof buffer, "%u / %u / %u B", d.internalFree, d.internalMin, d.internalBlock);
-        row(c, 3, "Heap / free · min · block", d.memorySampled ? buffer : "--");
+        row(c, 5, "Heap / free · min · block", d.memorySampled ? buffer : "--");
         std::snprintf(buffer, sizeof buffer, "%u / %u / %u B", d.spiramFree, d.spiramMin, d.spiramBlock);
-        row(c, 4, "PSRAM / free · min · block", d.memorySampled ? buffer : "--");
-        std::snprintf(buffer, sizeof buffer, "SPIFFS %u B free", d.fsFree);
-        if (d.nvsCache)
-            std::snprintf(buffer, sizeof buffer, "NVS fallback / %u free entries", d.nvsFreeEntries);
-        row(c, 5, "Cache storage", d.fsMounted || d.nvsCache ? buffer : "Not mounted");
-        row(c, 6, "Cache mount", d.cacheMount);
+        row(c, 6, "PSRAM / free · min · block", d.memorySampled ? buffer : "--");
         break;
     case Page::Connections:
         row(c, 0, "WI-FI", d.wifi);
-        row(c, 1, u8"蓝牙 BLE", u8"未配置");
+        row(c, 1, u8"蓝牙 BLE", d.bleStatus);
         row(c, 2, u8"电脑 / Bridge", d.bridge);
         row(c, 3, u8"手机直连", u8"未配置");
         row(c, 4, u8"手机数据来源", d.phoneData ? u8"已有桥接快照" : u8"暂无数据");
         break;
     case Page::Hardware: {
+        char flash[32], psram[32];
+        std::snprintf(flash, sizeof flash, "%u MiB", d.flashBytes / 1048576u);
+        std::snprintf(psram, sizeof psram, "%u MiB", d.psramBytes / 1048576u);
         const char *fields[] = {u8"画面面板", u8"电容触控", u8"实时时钟", u8"用户按键",
-            u8"I²C 总线", u8"外接传感器", u8"TF 存储", u8"电量监测"};
-        const char *values[] = {"ED047TC1 / 4.7 in", d.touchReady ? "GT911 ready" : u8"不可用",
+            u8"I²C 总线", "MCU", "PCB", "Flash", "PSRAM", u8"外接传感器", u8"TF 存储", u8"电量监测"};
+        const char *values[] = {"ED047TC1 / 4.7 in", d.touchReady ? "GT911 / IRQ GPIO47" : u8"不可用",
             d.rtc.valid ? "PCF8563 / valid" : u8"时钟不可用", "IO21 / WORK · LIFE · SYSTEM",
-            d.busReady ? u8"已初始化" : u8"不可用", u8"未接入", u8"未接入", u8"未接入"};
-        for (int i = n.scroll; i < std::min(8, n.scroll + HardwareRows); ++i)
+            d.busReady ? u8"已初始化" : u8"不可用", "ESP32-S3", "H716 / V2.4",
+            d.flashBytes ? flash : "--", d.psramBytes ? psram : "--", u8"未接入", u8"未接入", "Not monitored"};
+        static_assert(sizeof(fields) / sizeof(*fields) == SystemHardwareFields, "Hardware field count");
+        static_assert(sizeof(values) / sizeof(*values) == SystemHardwareFields, "Hardware value count");
+        for (int i = n.scroll; i < std::min(SystemHardwareFields, n.scroll + HardwareRows); ++i)
             row(c, i, fields[i], values[i], n.scroll);
         break;
     }
     case Page::Display:
         row(c, 0, u8"画布", u8"960 × 540 / 横屏");
         row(c, 1, u8"灰阶格式", u8"4-bit / 16 级灰阶");
-        row(c, 2, u8"帧缓冲", d.localRefresh ? "534,784 B / PSRAM" : "259,200 B / PSRAM");
+        std::snprintf(buffer, sizeof buffer, "%u B / PSRAM",
+                      unsigned(Canvas::FrameBytes * (d.localRefresh ? 2 : 1) +
+                               (d.localRefresh ? LocalRefresh::ScratchBytes : 0)));
+        row(c, 2, u8"帧缓冲", buffer);
         row(c, 4, "Font atlas", "Flash mapped / 0 B heap");
         row(c, 3, u8"刷新方式", d.localRefresh ? u8"黑白局刷 / 灰阶全刷" : u8"事件驱动 / 全屏清除");
         label(c, span(0, 8, Top + 250, 22), u8"灰阶校验");
@@ -783,16 +792,21 @@ void systemPage(Canvas &c, const Navigation &n, const ProductData &d) {
                 value(c, span(0, 8, y + 7, 32), d.log[d.logCount - i - 1], 20);
             }
         } else {
-            row(c, 0, u8"固件版本", "V0.1 / M7 W2/W3");
-            std::snprintf(buffer, sizeof buffer, u8"%u 次刷新 / %u 条日志", d.refreshes, d.logCount);
-            row(c, 1, u8"维护记录", buffer);
-            row(c, 2, "OTA", u8"未接入");
+            row(c, 0, u8"固件版本", Firmware::Version);
+            std::snprintf(buffer, sizeof buffer, "SPIFFS %u B free", d.fsFree);
+            if (d.nvsCache)
+                std::snprintf(buffer, sizeof buffer, "NVS fallback / %u free entries", d.nvsFreeEntries);
+            row(c, 1, "Cache storage", d.fsMounted || d.nvsCache ? buffer : "Not mounted");
+            row(c, 2, "Cache mount", d.cacheMount);
             label(c, span(0, 8, Top + 151, 25), u8"最新设备事件");
             value(c, span(0, 8, Top + 175, 34),
                   d.logCount ? d.log[d.logCount - 1] : u8"暂无事件");
-            std::snprintf(buffer, sizeof buffer, "Q %u/3 peak %u  ·  saved modules restored %u  ·  display faults %u",
+            std::snprintf(buffer, sizeof buffer, "Refreshes %u  /  Events %u  /  OTA: not configured",
+                          d.refreshes, d.logCount);
+            value(c, span(0, 8, Top + 281, 27), buffer, 18);
+            std::snprintf(buffer, sizeof buffer, "Queue %u/3  /  Peak %u  /  Restored %u  /  Display faults %u",
                           d.queued, d.queuePeak, d.restored, d.displayFaults);
-            value(c, span(0, 8, Top + 285, 30), buffer, 18);
+            value(c, span(0, 8, Top + 311, 27), buffer, 18);
             if (d.logCount)
                 action(c, logButton, u8"查看事件日志");
         }
@@ -894,7 +908,7 @@ void newsPage(Canvas &c, const Navigation &n, const NewsData &news) {
 }
 int scrollLimit(const Navigation &n, const ProductData &d) {
     if (n.page == Page::Hardware)
-        return 8 - HardwareRows;
+        return SystemHardwareFields - HardwareRows;
     if (n.page == Page::News)
         return d.news.count ? (d.news.count - 1) / NewsRows * NewsRows : 0;
     if (n.page == Page::Today)
@@ -978,7 +992,7 @@ void drawPage(Canvas &c, const Navigation &n, const ProductData &d) {
     }
     c.clip = saved;
 
-    Text footer = orText(d.footer[int(n.page)], "NIVEA INK / V0.1");
+    Text footer = orText(d.footer[int(n.page)], Firmware::Footer);
     if (isCalendar)
         footer = "NIVEA INK / Calendar";
     if (isFocus)

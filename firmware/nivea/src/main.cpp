@@ -10,6 +10,8 @@
 #include "bridge_client.h"
 #include "clock_format.h"
 #include "power_manager.h"
+#include "firmware_version.h"
+#include <esp32-hal-cpu.h>
 
 namespace {
 Display display;
@@ -123,6 +125,12 @@ void present() {
         (!requestedSources && !state.refreshSources[index] &&
          visiblePage == pageId && visibleRevision == version))
         return;
+    if (navigation.page == Page::Device) {
+        // Sample before display work boosts the CPU. Do not request an extra
+        // refresh merely because power mode changes: refreshing itself wakes it.
+        state.powerMode = Power::modeLabel();
+        state.cpuMHz = getCpuFrequencyMhz();
+    }
     if (navigation.page == Page::Device || navigation.page == Page::Maintenance) {
         BridgeClient::sampleDiagnostics(state);
         state.memorySampled = true;
@@ -216,7 +224,10 @@ void setup() {
         Input::begin(Services::bus(), state.busReady, Display::Width, Display::Height);
     Power::begin(millis());
     state.art = &localArt();
-    state.record("Firmware V0.1 started");
+    state.buildStamp = __DATE__ " " __TIME__;
+    state.flashBytes = ESP.getFlashChipSize();
+    state.psramBytes = ESP.getPsramSize();
+    state.record(Firmware::BootEvent);
     state.record(displayReady ? "Display initialized" : "Display allocation failed");
     state.record(state.touchReady ? "GT911 initialized" : "Touch unavailable");
     const auto now = millis();
