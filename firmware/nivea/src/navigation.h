@@ -72,15 +72,13 @@ class GestureReader {
 };
 class RefreshGate {
   public:
-    void request() { dirty = true; }
-    bool due(uint32_t now) const { return dirty && (!drawn || now - last >= 330); }
-    void finished(uint32_t now) {
-        dirty = false;
+    bool allows(uint32_t now) const { return !drawn || now - last >= 330; }
+    void presented(uint32_t now) {
         drawn = true;
         last = now;
     }
 
   private:
-    bool dirty = true, drawn = false;
+    bool drawn = false;
     uint32_t last = 0;
 };

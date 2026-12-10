@@ -60,6 +60,9 @@ bool Display::begin()
         frame_ = nullptr;
         return false;
     }
+    shadow_ = static_cast<uint8_t *>(ps_malloc(FrameBytes + LocalRefresh::ScratchBytes));
+    if (!shadow_)
+        Serial.println("[DISPLAY] shadow allocation failed; full refresh only");
     return true;
 }
 
@@ -68,39 +71,63 @@ void Display::clearFrame()
     memset(frame_, White, FrameBytes);
 }
 
-bool Display::refreshQuota(const QuotaMono::Delta &delta, uint32_t &elapsedMs,
-                           const QuotaMono::Delta *stamp)
+void Display::plan(LocalRefresh::Plan &result, bool samePage) const
 {
-    elapsedMs = 0;
-    const bool countdownChanged = delta.removed || delta.added;
-    const bool stampChanged = stamp && (stamp->removed || stamp->added);
-    if (!frame_ || !epd_pipeline_ready() || (!countdownChanged && !stampChanged))
+    LocalRefresh::compare(result, shadowValid_ ? shadow_ : nullptr, frame_,
+                          samePage && partials_ < LocalRefresh::MaxPartials,
+                          LocalRefresh::MaxAccumulatedPixels - partialArea_);
+}
+
+void Display::commit()
+{
+    if (shadow_) {
+        memcpy(shadow_, frame_, FrameBytes);
+        shadowValid_ = true;
+    }
+}
+
+bool Display::refreshPartial(const LocalRefresh::Plan &plan, RefreshTiming &timing)
+{
+    timing = {};
+    if (!frame_ || !shadowValid_ || !epd_pipeline_ready() || plan.mode != LocalRefresh::Mode::Partial)
         return false;
-    // In BLACK_ON_WHITE and WHITE_ON_WHITE, the 4-bit LUT makes 15 a
-    // no-op and 0 a full waveform. Its window padding also uses 15.
-    // Only the application task calls this, and the driver joins its workers
-    // before returning. Reuse the buffer across windows and refreshes.
-    alignas(uint32_t) static uint8_t sparse[QuotaMono::Mask{}.size() * 4];
-    const auto drive = [&](Box box, const QuotaMono::Mask &mask, DrawMode_t mode) {
-        for (size_t i = 0; i < size_t(box.w * box.h / 2); ++i) {
-            const unsigned pair = (mask[i / 4] >> (2 * (i % 4))) & 3;
-            sparse[i] = uint8_t(((pair & 1) ? 0 : 0x0f) | ((pair & 2) ? 0 : 0xf0));
+    // A white (15) nibble is a no-op in both waveforms. Draw only genuine
+    // black-to-white or white-to-black transitions within the aligned boxes.
+    auto *const sparse = shadow_ + FrameBytes;
+    const auto drive = [&](Box box, bool erase) {
+        unsigned changed = 0;
+        size_t out = 0;
+        for (int y = box.y; y < box.y + box.h; ++y) {
+            size_t pos = size_t(y) * (Width / 2) + box.x / 2;
+            for (int x = 0; x < box.w / 2; ++x, ++pos) {
+                const uint8_t before = shadow_[pos], after = frame_[pos];
+                const auto active = (before ^ after) & (erase ? after : before);
+                const bool lo = (active & 0x0f) == 0x0f, hi = (active & 0xf0) == 0xf0;
+                sparse[out++] = uint8_t((lo ? 0 : 0x0f) | (hi ? 0 : 0xf0));
+                changed += unsigned(lo) + unsigned(hi);
+            }
         }
-        epd_draw_image({box.x, box.y, box.w, box.h}, sparse, mode);
+        if (changed)
+            epd_draw_image({box.x, box.y, box.w, box.h}, sparse, erase ? WHITE_ON_WHITE : BLACK_ON_WHITE);
+        return changed;
     };
     const auto start = millis();
+    timing.started = true;
+    shadowValid_ = false;
     epd_poweron();
-    if (delta.removed)
-        drive(QuotaMono::Window, delta.erase, WHITE_ON_WHITE);
-    if (delta.added && epd_pipeline_ready())
-        drive(QuotaMono::Window, delta.ink, BLACK_ON_WHITE);
-    if (stampChanged && stamp->removed && epd_pipeline_ready())
-        drive(QuotaMono::StampWindow, stamp->erase, WHITE_ON_WHITE);
-    if (stampChanged && stamp->added && epd_pipeline_ready())
-        drive(QuotaMono::StampWindow, stamp->ink, BLACK_ON_WHITE);
+    for (unsigned i = 0; i < plan.count && epd_pipeline_ready(); ++i) {
+        timing.erased += drive(plan.regions[i], true);
+        if (epd_pipeline_ready())
+            timing.drawn += drive(plan.regions[i], false);
+    }
     epd_poweroff();
-    elapsedMs = millis() - start;
-    return epd_pipeline_ready();
+    timing.totalMs = millis() - start;
+    if (!epd_pipeline_ready())
+        return false;
+    ++partials_;
+    partialArea_ += plan.area;
+    commit();
+    return true;
 }
 
 bool Display::refresh(RefreshTiming *timing)
@@ -114,6 +141,7 @@ bool Display::refresh(RefreshTiming *timing)
     }
     const auto start = timing ? millis() : 0;
     if (timing) timing->started = true;
+    shadowValid_ = false;
     epd_poweron();
     const auto clearStart = timing ? millis() : 0;
     // The BLACK_ON_WHITE waveform needs a white panel to replace old text.
@@ -136,5 +164,8 @@ bool Display::refresh(RefreshTiming *timing)
         frame_ = nullptr;
         return false;
     }
+    partials_ = 0;
+    partialArea_ = 0;
+    commit();
     return true;
 }

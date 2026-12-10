@@ -8,10 +8,14 @@ class PageChanges {
     static constexpr uint32_t MaxWaitMs = 5000;
 
     void touch(Page page, uint32_t now) {
-        if (!dirty)
+        const auto flag = bit(page);
+        // A released page already owes a presentation of its latest model.
+        if (ready & flag)
+            return;
+        if (!waiting)
             first = now;
         latest = now;
-        dirty |= 1u << int(page);
+        waiting |= flag;
     }
     void touch(Slot s, uint32_t now) {
         if (s <= PhoneMusic)
@@ -29,16 +33,22 @@ class PageChanges {
         if (s == Weather || s == Calendar)
             touch(Page::Today, now);
     }
-    void discard(Page page) { dirty &= ~(1u << int(page)); }
-    uint32_t take(uint32_t now) {
-        if (!dirty || (now - latest < QuietMs && now - first < MaxWaitMs))
+    bool pending(Page page) const { return (waiting | ready) & bit(page); }
+    void presented(Page page) {
+        waiting &= ~bit(page);
+        ready &= ~bit(page);
+    }
+    uint32_t release(uint32_t now) {
+        if (!waiting || (now - latest < QuietMs && now - first < MaxWaitMs))
             return 0;
-        uint32_t pages = dirty;
-        dirty = 0;
+        const auto pages = waiting;
+        ready |= pages;
+        waiting = 0;
         return pages;
     }
 
   private:
-    uint32_t dirty = 0, first = 0, latest = 0;
+    static uint32_t bit(Page page) { return 1u << int(page); }
+    uint32_t waiting = 0, ready = 0, first = 0, latest = 0;
 };
 } // namespace Sync

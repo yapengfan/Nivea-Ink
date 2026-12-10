@@ -23,7 +23,7 @@ unsigned draws = 0, samples = 0, allocations = 0;
 unsigned partialDraws = 0, erasePasses = 0, inkPasses = 0;
 uint8_t paper[Canvas::FrameBytes]{};
 unsigned focusWrites = 0;
-bool hasPsram = true, failAlloc = false;
+bool hasPsram = true, failAlloc = false, failShadow = false;
 std::string panel;
 bool pending = false;
 InputEvent queued;
@@ -40,12 +40,13 @@ void begin(ProductData &) {}
 void poll(ProductData &, uint32_t) {}
 void pollCalendar(ProductData &, const Navigation &, uint32_t) {}
 void flushPageChanges(ProductData &ui, uint32_t now) {
-    const auto dirty = background.take(now);
+    const auto dirty = background.release(now);
     for (int i = 0; i < int(Page::Count); ++i)
         if (dirty & (1u << i))
             ui.changed(Page(i), RefreshSource::SyncBatch);
 }
-void consumePageChanges(Page page) { background.discard(page); }
+bool pendingPageChanges(Page page) { return background.pending(page); }
+void pagePresented(Page page) { background.presented(page); }
 }
 namespace Focus {
 Read load(Record &) { return Read::Missing; }
@@ -56,10 +57,13 @@ uint32_t millis() { return ticks; }
 void delay(unsigned n) { ticks += n; }
 bool psramFound() { return hasPsram; }
 void *ps_malloc(size_t n) {
-    assert(n == Canvas::FrameBytes);
+    assert(n == Canvas::FrameBytes || n == Canvas::FrameBytes + LocalRefresh::ScratchBytes);
     ++allocations;
-    frame = failAlloc ? nullptr : static_cast<uint8_t *>(std::malloc(n));
-    return frame;
+    auto *buffer = failAlloc || (failShadow && n != Canvas::FrameBytes)
+        ? nullptr : static_cast<uint8_t *>(std::malloc(n));
+    if (n == Canvas::FrameBytes)
+        frame = buffer;
+    return buffer;
 }
 size_t heap_caps_get_free_size(unsigned flags) {
     assert(flags == (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) ||
@@ -92,34 +96,18 @@ void epd_draw_grayscale_image(Rect r, uint8_t *p) {
 }
 void epd_poweroff() {
     assert(panel == "on clear draw" || panel == "on mono");
-    if (panel == "on mono")
+    if (panel == "on mono" && pipelineReady)
         assert(std::memcmp(paper, frame, sizeof paper) == 0);
     panel.clear();
     if (simulatePhaseTime) ticks += 3;
 }
 void epd_draw_image(Rect_t area, uint8_t *pixels, DrawMode_t mode) {
-    const auto box = QuotaMono::Window;
-    const auto stamp = QuotaMono::StampWindow;
-    assert((area.x == box.x && area.y == box.y && area.w == box.w && area.h == box.h) ||
-           (area.x == stamp.x && area.y == stamp.y && area.w == stamp.w && area.h == stamp.h));
+    assert(area.x >= 0 && area.y >= 0 && area.w > 0 && area.h > 0 &&
+           area.x % 16 == 0 && area.w % 16 == 0 &&
+           area.x + area.w <= Canvas::Width && area.y + area.h <= Canvas::Height);
     assert(panel == "on" || panel == "on mono");
-    if (panel == "on") {
+    if (panel == "on")
         ++partialDraws;
-        Canvas oldFrame(paper), newFrame(frame);
-        int countdownPixels = 0, stampPixels = 0;
-        for (int y = 0; y < Canvas::Height; ++y) {
-            for (int x = 0; x < Canvas::Width; ++x) {
-                if (oldFrame.sample(x, y) == newFrame.sample(x, y))
-                    continue;
-                assert(box.contains(x, y) || stamp.contains(x, y));
-                if (box.contains(x, y))
-                    ++countdownPixels;
-                else
-                    ++stampPixels;
-            }
-        }
-        std::printf("Quota frame delta countdown=%d stamp=%d outside=0\n", countdownPixels, stampPixels);
-    }
     if (mode == WHITE_ON_WHITE) {
         ++erasePasses;
     } else {
@@ -142,6 +130,8 @@ void epd_draw_image(Rect_t area, uint8_t *pixels, DrawMode_t mode) {
     }
     assert(driven > 0);
     panel = "on mono";
+    if (failDraw)
+        pipelineReady = false;
 }
 class TwoWire {};
 bool Services::begin() { return true; }
@@ -775,27 +765,27 @@ void focusPoster(const char *folder) {
             saveFrame(std::string(folder) + "/" + name + ".pgm", frame.data());
     };
     render("focus-poster-ready");
-    assert(c.sample(556, 248) == 12 && c.sample(396, 248) == 12);
+    assert(c.sample(556, 248) == 15 && c.sample(396, 248) == 15 && c.sample(554, 248) == 12);
     data.focus.mode = Focus::Mode::Running;
     data.focus.minutes = 18;
     render("focus-poster-running");
-    assert(c.sample(556, 248) == 1 && c.sample(396, 248) == 12);
+    assert(c.sample(556, 248) == 0 && c.sample(396, 248) == 15);
     data.focus.mode = Focus::Mode::Paused;
     render("focus-poster-paused");
-    assert(c.sample(556, 248) == 1 && c.sample(396, 248) == 12);
+    assert(c.sample(556, 248) == 0 && c.sample(396, 248) == 15);
     data.focus.mode = Focus::Mode::Done;
     data.focus.completed = true;
     data.focus.minutes = 0;
     data.focus.rounds = 1;
     render("focus-poster-done");
-    assert(c.sample(556, 248) == 1 && c.sample(396, 248) == 1);
+    assert(c.sample(556, 248) == 0 && c.sample(396, 248) == 0);
     assert(c.sample(802, 338) == 1 && c.sample(832, 338) == 15);
     data.focus.phase = Focus::Phase::ShortRest;
     data.focus.mode = Focus::Mode::Running;
     data.focus.minutes = 3;
     data.focus.completed = false;
     render("focus-poster-rest");
-    assert(c.sample(556, 248) == 1 && c.sample(396, 248) == 12);
+    assert(c.sample(556, 248) == 0 && c.sample(396, 248) == 15);
     std::puts("PASS Focus poster ready, elapsed minute arc, pause, completion and rest");
 }
 void newsPage(const char *folder, const char *sample) {
@@ -890,13 +880,13 @@ void focusApplication(const char *folder) {
     ticks += 500;
     loop();
     preview("focus-running.pgm");
-    auto count = draws;
+    auto count = draws + partialDraws;
     for (int i = 0; i < 15; ++i) {
         ticks += 1000;
         ++rtc.second;
         loop();
     }
-    assert(draws == count && focusWrites == 2);
+    assert(draws + partialDraws == count && focusWrites == 2);
     tap(70, 420);
     assert(view.mode == Focus::Mode::Paused && focusWrites == 3);
     ticks += 500;
@@ -905,17 +895,17 @@ void focusApplication(const char *folder) {
     tap(70, 420);
     assert(view.mode == Focus::Mode::Running && focusWrites == 4);
     swipe(); // NEWS
-    count = draws;
+    count = draws + partialDraws;
     ticks += 2 * Focus::Minute;
     rtc.minute += 2;
     loop();
-    assert(view.minutes == 23 && draws == count && focusWrites == 4);
+    assert(view.minutes == 23 && draws + partialDraws == count && focusWrites == 4);
     returnToFocus();
-    assert(draws == count + 1);
+    assert(draws + partialDraws == count + 1);
     ticks += Focus::Minute;
     ++rtc.minute;
     loop();
-    assert(view.minutes == 22 && draws == count + 2 && focusWrites == 4);
+    assert(view.minutes == 22 && draws + partialDraws == count + 2 && focusWrites == 4);
     ticks += 22 * Focus::Minute;
     rtc.minute += 22;
     loop();
@@ -946,7 +936,7 @@ void application(const char *folder) {
     pipelineReady = true;
     allocations = samples = 0;
     setup();
-    assert(draws == 1 && allocations == 1 && samples == 10);
+    assert(draws == 1 && allocations == 2 && samples == 10);
     auto &data = Application::data();
     assert(data.portraitIndex == 0);
     const auto resetDraws = draws;
@@ -1029,7 +1019,7 @@ void application(const char *folder) {
     send(InputKind::TouchSample, 1, 250, 205);
     send(InputKind::TouchSample, 0);
     assert(draws == portraitDraws + 2);
-    assert(BridgeClient::background.take(ticks + Sync::PageChanges::MaxWaitMs) == 0);
+    assert(!BridgeClient::background.pending(Page::Feed));
     send(InputKind::UserPressed, 0);
     assert(draws == portraitDraws + 2);
     ticks += 340;
@@ -1059,6 +1049,12 @@ void application(const char *folder) {
     Application::data().changed(Page::Today);
     loop();
     assert(draws == portraitDraws + 5); // Same visible frame despite revision.
+    const auto todayPartials = partialDraws;
+    ++rtc.minute;
+    ticks += 1000;
+    loop();
+    assert(draws == portraitDraws + 5 && partialDraws == todayPartials + 1);
+    std::puts("PASS Today clock minute updates through generic partial refresh");
     send(InputKind::TouchSample, 1, 400, 200);
     send(InputKind::TouchSample, 1, 250, 205);
     send(InputKind::TouchSample, 0);
@@ -1083,16 +1079,31 @@ void application(const char *folder) {
     focusApplication(folder);
     assert(data.portraitIndex == 1); // Returning from SYSTEM allowed one rotation, LIFE did not.
     std::puts("PASS static portrait boot default, four-frame wrap, visible data/re-entry only, no extra refresh");
+
+    ticks += 1000;
+    const auto idleDraws = draws;
+    data.changed(Page::Focus);
+    loop();
+    assert(draws == idleDraws);
+    BridgeClient::background.touch(Page::Device, ticks);
+    BridgeClient::background.touch(Page::Overview, ticks);
+    send(InputKind::UserPressed, 0); // Focus -> Device.
+    assert(draws == idleDraws + 1); // An unchanged render did not start a physical cooldown.
+    assert(!BridgeClient::background.pending(Page::Device));
+    assert(BridgeClient::background.pending(Page::Overview));
+
     const auto previous = draws;
     failDraw = true;
     ticks += 500;
     send(InputKind::UserPressed, 0);
     assert(draws == previous + 1 && panel.empty() && !pipelineReady);
+    assert(BridgeClient::background.pending(Page::Overview));
     const auto completed = Application::data().refreshes;
     ticks += 500;
     send(InputKind::UserPressed, 0);
     assert(draws == previous + 1 && completed == previous + partialDraws &&
            Application::data().refreshes == completed);
+    std::puts("PASS unchanged frame starts no physical cooldown; driver failure retains pending revision");
 }
 } // namespace
 void uiTypography() {
@@ -1164,24 +1175,47 @@ int main(int argc, char **argv) {
     pipelineReady = true;
     failDraw = false;
     assert(!timingDisplay.refresh(&timing) && !timing.started);
+    Display fullOnly;
+    failShadow = true;
+    assert(fullOnly.begin() && !fullOnly.partialAvailable() && fullOnly.refresh());
+    failShadow = false;
     assert(timingDisplay.begin());
-    const auto window = QuotaMono::Window;
     auto canvas = timingDisplay.canvas();
-    canvas.pixel(window.x, window.y, 0);
-    canvas.pixel(window.x + window.w, window.y, 9); // Immediately outside.
-    QuotaMono::Mask oldMask{}, newMask{};
-    QuotaMono::Delta edges;
-    QuotaMono::rasterize(canvas, window, oldMask);
+    canvas.pixel(0, 0, 0);
+    canvas.pixel(1, 0, 9); // An unchanged gray nibble in the same byte.
     assert(timingDisplay.refresh());
-    canvas.pixel(window.x, window.y, 15);
-    canvas.pixel(window.x + window.w - 1, window.y + window.h - 1, 0);
-    QuotaMono::rasterize(canvas, window, newMask);
-    QuotaMono::difference(oldMask, newMask, edges);
-    assert(edges.removed == 1 && edges.added == 1);
-    uint32_t elapsed = 0;
-    assert(timingDisplay.refreshQuota(edges, elapsed));
-    assert(Canvas(paper).sample(window.x + window.w, window.y) == 9);
-    std::puts("PASS Quota sparse first and last window pixels, adjacent gray pixel preserved");
+    canvas.pixel(0, 0, 15);
+    canvas.pixel(16, 8, 0); // Adjacent tiles merge.
+    canvas.pixel(959, 539, 0); // A second aligned region reaches the panel edge.
+    LocalRefresh::Plan plan;
+    timingDisplay.plan(plan, true);
+    assert(plan.mode == LocalRefresh::Mode::Partial && plan.count == 2);
+    assert(timingDisplay.refreshPartial(plan, timing) && timing.erased == 1 && timing.drawn == 2);
+    assert(Canvas(paper).sample(1, 0) == 9);
+    timingDisplay.plan(plan, true);
+    assert(plan.mode == LocalRefresh::Mode::Unchanged);
+    canvas.pixel(1, 0, 8);
+    timingDisplay.plan(plan, true);
+    assert(plan.mode == LocalRefresh::Mode::Full && timingDisplay.refresh());
+    canvas.fill({0, 16, 960, 100}, 0);
+    timingDisplay.plan(plan, true);
+    assert(plan.mode == LocalRefresh::Mode::Full);
+    canvas.fill({0, 16, 960, 100}, 15);
+    for (int x = 64; x < 900; x += 120)
+        canvas.pixel(x, 100, 0);
+    timingDisplay.plan(plan, true);
+    assert(plan.mode == LocalRefresh::Mode::Full); // Region budget.
+    canvas.fill({0, 100, 960, 1}, 15);
+    canvas.pixel(30, 0, 0);
+    timingDisplay.plan(plan, true);
+    assert(plan.mode == LocalRefresh::Mode::Partial);
+    failDraw = true;
+    assert(!timingDisplay.refreshPartial(plan, timing) && timing.started && panel.empty());
+    timingDisplay.plan(plan, true);
+    assert(plan.mode == LocalRefresh::Mode::Full); // Failed output did not commit the shadow.
+    pipelineReady = true;
+    failDraw = false;
+    std::puts("PASS merged tiles, distant regions, panel edges, exact gray guard, resource caps and failed shadow invalidation");
     simulatePhaseTime = true;
     ticks = UINT32_MAX - 5;
     assert(timingDisplay.refresh(&timing) && timing.started);

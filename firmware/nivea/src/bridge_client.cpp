@@ -472,7 +472,7 @@ void worker(void *) {
 }
 void invalidate(ProductData &ui) {
     for (Page p : {Page::Overview, Page::Feed, Page::Music, Page::Today, Page::GitHub, Page::News})
-ui.changed(p, RefreshSource::SyncBatch);
+        ui.changed(p, RefreshSource::SyncBatch);
 }
 } // namespace
 void loadDisplayFaults(ProductData &ui) {
@@ -797,7 +797,7 @@ void poll(ProductData &ui, uint32_t now) {
 }
 
 void flushPageChanges(ProductData &ui, uint32_t now) {
-    uint32_t dirty = changes.take(now);
+    const auto dirty = changes.release(now);
     if (dirty)
         Serial.printf("[SYNC] page_revision_mask=0x%x\n", unsigned(dirty));
     for (int i = 0; i < int(Page::Count); ++i)
@@ -805,5 +805,6 @@ void flushPageChanges(ProductData &ui, uint32_t now) {
             ui.changed(Page(i), RefreshSource::SyncBatch);
 }
 
-void consumePageChanges(Page page) { changes.discard(page); }
+bool pendingPageChanges(Page page) { return changes.pending(page); }
+void pagePresented(Page page) { changes.presented(page); }
 } // namespace BridgeClient

@@ -115,7 +115,7 @@ struct ProductData {
     const ArtResources *art = nullptr;
     size_t portraitIndex = 0;
     RtcReading rtc;
-    bool busReady = false, touchReady = false;
+    bool busReady = false, touchReady = false, localRefresh = false;
     unsigned internalFree = 0, spiramFree = 0, refreshes = 0;
     unsigned internalMin = 0, spiramMin = 0, internalBlock = 0, spiramBlock = 0;
     unsigned fsFree = 0, queued = 0, queuePeak = 0, restored = 0, displayFaults = 0;

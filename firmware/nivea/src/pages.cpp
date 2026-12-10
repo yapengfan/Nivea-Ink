@@ -1,5 +1,6 @@
 #include "clock_format.h"
 #include "pages.h"
+#include "local_refresh.h"
 #include "layout.h"
 #include <algorithm>
 #include <cmath>
@@ -120,7 +121,7 @@ void focusCaption(Canvas &c, Box box, Text text, Align align = Align::Left, int 
     c.text(box, text, style);
 }
 void focusRing(Canvas &c, const Focus::View &view) {
-    constexpr int cx = 476, cy = 248, outer = 83, inner = 77;
+    constexpr int cx = 476, cy = 248, outer = 83, track = 79, inner = 77;
     const unsigned total = Focus::phaseMinutes(view.phase, view.preset);
     const unsigned elapsed = view.mode == Focus::Mode::Ready ? 0 :
         total - std::min(total, view.minutes);
@@ -136,7 +137,10 @@ void focusRing(Canvas &c, const Focus::View &view) {
             const bool clockwise = x * ey - y * ex >= 0;
             const bool filled = elapsed && (elapsed == total ||
                 (elapsed * 2 <= total ? x >= 0 && clockwise : x >= 0 || clockwise));
-            c.pixel(cx + x, cy + y, filled ? 1 : 12);
+            if (distance < track*track)
+                c.pixel(cx + x, cy + y, 12); // Static gray reference track.
+            else if (filled)
+                c.pixel(cx + x, cy + y, 0);
         }
     const char *en = "READY", *zh = u8"待开始";
     switch (view.mode) {
@@ -178,7 +182,9 @@ void focusPage(Canvas &c, const Focus::View &view) {
     auto timer = uiType(166);
     timer.face = &FocusNumbers166;
     timer.tabular = true;
-    c.text({32, 174, 207, 149}, reading, timer);
+    constexpr Box timerBox{32, 174, 207, 149};
+    c.text(timerBox, reading, timer);
+    LocalRefresh::monochrome(c, timerBox);
     focusCaption(c, {249, 280, 69, 25}, "MIN", Align::Left, 2);
     focusRing(c, view);
 
@@ -204,7 +210,9 @@ void focusPage(Canvas &c, const Focus::View &view) {
     auto total = uiType(56);
     total.face = &TodayNumbers56;
     total.tabular = true;
-    c.text({statsX, 202, 155, 67}, view.dated ? reading : "—", total);
+    constexpr Box totalBox{statsX, 202, 155, 67};
+    c.text(totalBox, view.dated ? reading : "—", total);
+    LocalRefresh::monochrome(c, totalBox);
     if (view.dated)
         focusCaption(c, {850, 240, 60, 23}, "MIN");
     c.fill({statsX, 281, 238, 1}, 10);
@@ -362,6 +370,8 @@ void overview(Canvas &c, const ProductData &d) {
              d.art ? d.art->portraitAt(d.portraitIndex) : nullptr);
     c.fill({32, 403, 896, 1}, 10);
     resetPanel(c, {662, 413, 266, 73}, d.nextReset);
+    LocalRefresh::monochrome(c, {800, 435, 128, 32});
+    LocalRefresh::monochrome(c, {96, 341, 144, 20});
     overviewCaption(c, {32, 413, 342, 21}, u8"最新 Codex 消息");
     value(c, {32, 436, 342, 34},
           d.messageCount ? d.messages[0].summary : Text(u8"暂无消息"), 20);
@@ -627,7 +637,9 @@ void today(Canvas &c, const Navigation &n, const ProductData &d) {
         char time[16], date[16];
         clockText(d.rtc, time, sizeof time);
         std::snprintf(date, sizeof date, "%04d.%02d.%02d", localDate.year, localDate.month, localDate.day);
-        todayNumber(c, {32, 157, 268, 69}, time);
+        constexpr Box clockBox{32, 157, 268, 69};
+        todayNumber(c, clockBox, time);
+        LocalRefresh::monochrome(c, clockBox);
         uiNumber(c, {32, 229, 268, 25}, date, 19);
         overviewCaption(c, {32, 255, 268, 22}, weekdays[int(Gregorian::weekday(localDate))]);
     } else {
@@ -637,7 +649,9 @@ void today(Canvas &c, const Navigation &n, const ProductData &d) {
         overviewCaption(c, {318, 135, 370, 22}, d.weatherPlace);
         char reading[24];
         weatherReading(reading, d.weather, "", u8"°C");
-        todayNumber(c, {318, 157, 246, 69}, reading);
+        constexpr Box temperatureBox{318, 157, 246, 69};
+        todayNumber(c, temperatureBox, reading);
+        LocalRefresh::monochrome(c, temperatureBox);
         heading(c, {318, 229, 250, 25}, weatherCondition(d.weatherCondition), 19);
         char high[24], low[24], range[68];
         weatherReading(high, d.weatherMetrics[1], u8"最高", u8"°");
@@ -751,9 +765,9 @@ void systemPage(Canvas &c, const Navigation &n, const ProductData &d) {
     case Page::Display:
         row(c, 0, u8"画布", u8"960 × 540 / 横屏");
         row(c, 1, u8"灰阶格式", u8"4-bit / 16 级灰阶");
-        row(c, 2, u8"帧缓冲", "259,200 B / PSRAM");
+        row(c, 2, u8"帧缓冲", d.localRefresh ? "534,784 B / PSRAM" : "259,200 B / PSRAM");
         row(c, 4, "Font atlas", "Flash mapped / 0 B heap");
-        row(c, 3, u8"刷新方式", u8"事件驱动 / 全屏清除");
+        row(c, 3, u8"刷新方式", d.localRefresh ? u8"黑白局刷 / 灰阶全刷" : u8"事件驱动 / 全屏清除");
         label(c, span(0, 8, Top + 250, 22), u8"灰阶校验");
         for (int i = 0; i < 16; ++i)
             c.fill({Margin + i * 56, Top + 276, 56, 35}, i);

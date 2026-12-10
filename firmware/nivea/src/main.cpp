@@ -36,11 +36,6 @@ void logLoopStack(const char *stage) {
 uint16_t requestedSources = uint16_t(RefreshSource::Boot);
 uint32_t refreshAttempts = 0;
 uint32_t unchangedFrames = 0;
-QuotaMono::Mask visibleQuota{};
-QuotaMono::Mask visibleQuotaStamp{};
-uint64_t visibleOutsideQuota = 0;
-unsigned quotaPartials = 0;
-constexpr unsigned MaxQuotaPartials = 8;
 
 int64_t focusWall(uint32_t now) {
     return focusWallAnchor == Focus::NoWall ? Focus::NoWall : focusWallAnchor + (now - focusWallTick);
@@ -89,7 +84,6 @@ void input(const InputEvent &event, uint32_t now) {
         navigation.advanceSection();
         state.record(Routes[int(navigation.page)].name);
         requestedSources |= uint16_t(RefreshSource::Button);
-        refresh.request();
         return;
     }
     const auto &pt = event.points[0];
@@ -110,46 +104,22 @@ void input(const InputEvent &event, uint32_t now) {
             state.record(Routes[int(navigation.page)].name);
         requestedSources |= uint16_t(previousPage != navigation.page
                                          ? RefreshSource::Navigation : RefreshSource::Touch);
-        refresh.request();
     }
 }
-struct RenderedFrame {
-    uint64_t fingerprint = 0;
-    uint64_t outsideQuota = 0;
-    QuotaMono::Mask quota{};
-    QuotaMono::Mask quotaStamp{};
-};
+LocalRefresh::Plan candidatePlan;
 
-// Scratch for the single application presenter. Visible masks remain separate
-// and are committed only after the physical driver succeeds.
-RenderedFrame candidateFrame;
-QuotaMono::Delta quotaDelta, stampDelta;
-
-void renderFrame(RenderedFrame &frame) {
+void renderFrame() {
     display.clearFrame();
     auto canvas = display.canvas();
     drawPage(canvas, navigation, state);
-    frame.fingerprint = frame.outsideQuota = 14695981039346656037ULL;
-    const bool overview = navigation.page == Page::Overview;
-    if (overview) {
-        QuotaMono::rasterize(canvas, QuotaMono::Window, frame.quota);
-        QuotaMono::rasterize(canvas, QuotaMono::StampWindow, frame.quotaStamp);
-    }
-    for (int y = 0; y < Display::Height; ++y) {
-        for (int x = 0; x < Display::Width; x += 2) {
-            const auto byte = display.pixels()[(y * Display::Width + x) / 2];
-            frame.fingerprint = (frame.fingerprint ^ byte) * 1099511628211ULL;
-            if (overview && !QuotaMono::Window.contains(x, y) &&
-                !QuotaMono::StampWindow.contains(x, y))
-                frame.outsideQuota = (frame.outsideQuota ^ byte) * 1099511628211ULL;
-        }
-    }
 }
-void present(uint32_t now) {
-    const uint32_t version = state.revision[int(navigation.page)];
-    if (visibleRevision != version)
-        refresh.request();
-    if (!displayReady || !refresh.due(now))
+void present() {
+    const auto pageId = navigation.page;
+    const auto index = int(pageId);
+    const uint32_t version = state.revision[index];
+    if (!displayReady || !refresh.allows(millis()) ||
+        (!requestedSources && !state.refreshSources[index] &&
+         visiblePage == pageId && visibleRevision == version))
         return;
     if (navigation.page == Page::Device || navigation.page == Page::Maintenance) {
         BridgeClient::sampleDiagnostics(state);
@@ -162,91 +132,71 @@ void present(uint32_t now) {
         state.spiramFree = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
     reconcileDetails(navigation, state);
-    static uint64_t lastFrame = 0;
-    auto &frame = candidateFrame;
-    renderFrame(frame);
-    const auto sources = unsigned(requestedSources | state.refreshSources[int(navigation.page)]);
-    const bool partial = state.refreshes && navigation.page == Page::Overview &&
-                         visiblePage == Page::Overview &&
-                         quotaPartials < MaxQuotaPartials && frame.outsideQuota == visibleOutsideQuota &&
-                         (frame.quota != visibleQuota || frame.quotaStamp != visibleQuotaStamp);
+    renderFrame();
+    display.plan(candidatePlan, visiblePage == pageId);
+    const auto background = BridgeClient::pendingPageChanges(pageId) ? uint16_t(RefreshSource::SyncBatch) : 0;
+    const auto sources = unsigned(requestedSources | state.refreshSources[index] | background);
+    const bool partial = candidatePlan.mode == LocalRefresh::Mode::Partial;
     const bool overviewUpdate = navigation.page == Page::Overview &&
                                 (visiblePage != Page::Overview || visibleRevision != version);
+    const auto previousPortrait = state.portraitIndex;
     // Compare with the currently displayed portrait first, so rotation never creates a refresh.
-    if (!partial && state.refreshes && lastFrame != frame.fingerprint && overviewUpdate &&
+    if (candidatePlan.mode == LocalRefresh::Mode::Full && display.partialAvailable() &&
+        state.refreshes && overviewUpdate &&
         state.art && state.art->alternates && state.art->alternateCount) {
         state.portraitIndex = state.portraitIndex < state.art->alternateCount ? state.portraitIndex + 1 : 0;
-        renderFrame(frame);
+        renderFrame();
     }
-    const bool different = !state.refreshes || lastFrame != frame.fingerprint;
-    requestedSources = 0;
-    state.refreshSources[int(navigation.page)] = 0;
-    const char *page = Routes[int(navigation.page)].name;
-    lastFrame = frame.fingerprint;
-    visiblePage = navigation.page;
-    visibleRevision = version;
-    refresh.finished(millis());
-    if (!different) {
-        BridgeClient::consumePageChanges(navigation.page);
+    const char *page = Routes[index].name;
+    if (candidatePlan.mode == LocalRefresh::Mode::Unchanged) {
         Serial.printf("[PAGE] %s / skip=unchanged sources=0x%x attempts=%u successes=%u skips=%u\n",
                       page, sources, refreshAttempts, state.refreshes, ++unchangedFrames);
-        rememberPresentedRows(navigation, state);
-        focusPresented = navigation.page == Page::Focus;
-        if (focusPresented)
-            presentedFocus = state.focus;
-        return;
-    }
-    Display::RefreshTiming timing{};
-    const auto attempt = ++refreshAttempts;
-    if (attempt == 1)
-        logLoopStack("first_refresh_before_driver");
-    Serial.printf("[PAGE] %s / begin attempt=%u sources=0x%x mode=%s\n",
-                  page, attempt, sources, partial ? "quota_sparse" : "full");
-    unsigned erased = 0, drawn = 0;
-    bool ok;
-    if (partial) {
-        QuotaMono::difference(visibleQuota, frame.quota, quotaDelta);
-        QuotaMono::difference(visibleQuotaStamp, frame.quotaStamp, stampDelta);
-        erased = quotaDelta.removed + stampDelta.removed;
-        drawn = quotaDelta.added + stampDelta.added;
-        ok = display.refreshQuota(quotaDelta, timing.totalMs, &stampDelta);
-        timing.started = timing.totalMs != 0 || ok;
     } else {
-        ok = display.refresh(&timing);
+        Display::RefreshTiming timing{};
+        const auto attempt = ++refreshAttempts;
+        if (attempt == 1)
+            logLoopStack("first_refresh_before_driver");
+        Serial.printf("[PAGE] %s / begin attempt=%u sources=0x%x mode=%s regions=%u area=%d\n",
+                      page, attempt, sources, partial ? "partial_mono" : "full",
+                      partial ? candidatePlan.count : 0, partial ? candidatePlan.area : 0);
+        const bool ok = partial ? display.refreshPartial(candidatePlan, timing) : display.refresh(&timing);
+        if (!ok) {
+            Serial.printf("[PAGE] %s / failed attempt=%u successes=%u started=%u clear_ms=%u gray_ms=%u total_ms=%u\n",
+                          page, attempt, state.refreshes, unsigned(timing.started),
+                          timing.clearMs, timing.grayMs, timing.totalMs);
+            state.portraitIndex = previousPortrait;
+            visiblePage = Page::Count; // The waveform may have changed some pixels.
+            focusPresented = false;
+            BridgeClient::recordDisplayFault(state);
+            displayReady = false;
+            state.record("Display pipeline stopped");
+            Serial.println("[DISPLAY] refresh failed; display disabled");
+            return;
+        }
+        refresh.presented(millis());
+        ++state.refreshes;
+        if (attempt == 1)
+            logLoopStack("first_refresh_complete");
+        static bool firstPartial = true;
+        if (partial && firstPartial) {
+            firstPartial = false;
+            logLoopStack("first_partial_complete");
+        }
+        Serial.printf("[PAGE] %s / refresh %u attempt=%u clear_ms=%u gray_ms=%u total_ms=%u erase=%u ink=%u\n",
+                      page, state.refreshes, attempt, timing.clearMs, timing.grayMs, timing.totalMs,
+                      timing.erased, timing.drawn);
     }
-    if (!ok) {
-        Serial.printf("[PAGE] %s / failed attempt=%u successes=%u started=%u clear_ms=%u gray_ms=%u total_ms=%u\n",
-                      page, attempt, state.refreshes, unsigned(timing.started),
-                      timing.clearMs, timing.grayMs, timing.totalMs);
-        BridgeClient::recordDisplayFault(state);
-        displayReady = false;
-        state.record("Display pipeline stopped");
-        Serial.println("[DISPLAY] refresh failed; display disabled");
-        return;
-    }
-    refresh.finished(millis());
-    ++state.refreshes;
-    BridgeClient::consumePageChanges(navigation.page);
-    if (attempt == 1)
-        logLoopStack("first_refresh_complete");
-    static bool firstPartial = true;
-    if (partial && firstPartial) {
-        firstPartial = false;
-        logLoopStack("first_partial_complete");
-    }
-    quotaPartials = partial ? quotaPartials + 1 : 0;
-    if (navigation.page == Page::Overview) {
-        visibleQuota = frame.quota;
-        visibleQuotaStamp = frame.quotaStamp;
-        visibleOutsideQuota = frame.outsideQuota;
-    }
+    // The presenter and projection have one owner. BLE callbacks queue later
+    // data, so this acknowledges only the model actually rendered above.
+    visiblePage = pageId;
+    visibleRevision = version;
+    requestedSources = 0;
+    state.refreshSources[index] = 0;
+    BridgeClient::pagePresented(pageId);
     rememberPresentedRows(navigation, state);
-    focusPresented = navigation.page == Page::Focus;
+    focusPresented = pageId == Page::Focus;
     if (focusPresented)
         presentedFocus = state.focus;
-    Serial.printf("[PAGE] %s / refresh %u attempt=%u clear_ms=%u gray_ms=%u total_ms=%u erase=%u ink=%u\n",
-                  page, state.refreshes, attempt, timing.clearMs, timing.grayMs, timing.totalMs,
-                  erased, drawn);
 }
 } // namespace
 ProductData &Application::data() { return state; }
@@ -255,6 +205,7 @@ void setup() {
     logLoopStack("setup_enter");
     BridgeClient::loadDisplayFaults(state);
     displayReady = display.begin();
+    state.localRefresh = display.partialAvailable();
     if (!displayReady) BridgeClient::recordDisplayFault(state);
     state.busReady = Services::begin();
     state.touchReady =
@@ -274,7 +225,7 @@ void setup() {
     logLoopStack("before_ble_init");
     BridgeClient::begin(state);
     logLoopStack("after_ble_init");
-    present(millis());
+    present();
     logLoopStack("setup_complete");
 }
 void loop() {
@@ -297,7 +248,7 @@ void loop() {
     BridgeClient::flushPageChanges(state, now);
     if (firstLoop)
         logLoopStack("first_loop_before_present");
-    present(now);
+    present();
     if (firstLoop) {
         firstLoop = false;
         logLoopStack("first_loop_complete");

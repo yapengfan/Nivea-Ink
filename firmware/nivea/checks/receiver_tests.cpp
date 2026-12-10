@@ -47,27 +47,34 @@ void refreshCoalescingTests() {
     burst.touch(Quota, 100);
     burst.touch(Feed, 500);
     burst.touch(Page::Calendar, 800);
-    assert(!burst.take(1649));
-    assert(burst.take(1650) == (bit(Page::Overview) | bit(Page::Feed) | bit(Page::Calendar)));
-    assert(!burst.take(2000));
+    assert(!burst.release(1649));
+    assert(burst.release(1650) == (bit(Page::Overview) | bit(Page::Feed) | bit(Page::Calendar)));
+    assert(!burst.release(2000) && burst.pending(Page::Overview));
+    burst.touch(Quota, 2001); // New projection behind the physical gate joins the owed frame.
+    assert(!burst.release(2851) && burst.pending(Page::Overview));
+    burst.presented(Page::Overview);
+    assert(!burst.pending(Page::Overview) && burst.pending(Page::Feed));
+    burst.touch(Quota, 2900);
+    assert(burst.release(3750) == bit(Page::Overview));
 
     PageChanges stream;
     const uint32_t start = UINT32_MAX - 999;
     stream.touch(News, start);
     for (uint32_t offset = 500; offset < 5000; offset += 500) {
         stream.touch(GitHub, start + offset);
-        assert(!stream.take(start + offset));
+        assert(!stream.release(start + offset));
     }
     stream.touch(Calendar, start + 5000);
-    assert(stream.take(start + 5000) == (bit(Page::News) | bit(Page::GitHub) | bit(Page::Today)));
-    assert(!stream.take(start + 5001));
+    assert(stream.release(start + 5000) == (bit(Page::News) | bit(Page::GitHub) | bit(Page::Today)));
+    assert(!stream.release(start + 5001) && stream.pending(Page::News));
 
     PageChanges consumed;
     consumed.touch(Quota, 100);
     consumed.touch(Weather, 300);
-    consumed.discard(Page::Overview);
-    assert(consumed.take(1150) == bit(Page::Today));
-    std::cout << "PASS refresh quiet window, maximum deferral, timer wrap, one-shot batch and immediate presentation consumption\n";
+    consumed.presented(Page::Overview);
+    assert(consumed.release(1150) == bit(Page::Today));
+    assert(!consumed.pending(Page::Overview) && consumed.pending(Page::Today));
+    std::cout << "PASS refresh quiet window, maximum deferral, timer wrap and pending until presentation\n";
 }
 void quotaBatchTests() {
     Receiver receiver;
@@ -87,9 +94,10 @@ void quotaBatchTests() {
     accept(initial, "OK");
     assert(view.update(ui, receiver, now, false));
     assert(!ui.revision[int(Page::Overview)] && ui.nextReset.remainingMinutes == 178);
-    assert(changes.take(950) == (1u << int(Page::Overview)));
+    assert(changes.release(950) == (1u << int(Page::Overview)));
+    changes.presented(Page::Overview);
     accept(initial, "DUPLICATE");
-    assert(changes.take(1000) == 0);
+    assert(changes.release(1000) == 0);
     mono = 1100;
     auto refreshed = replace(initial, "15:00:00", "15:01:00");
     accept(refreshed, "OK");
@@ -99,8 +107,8 @@ void quotaBatchTests() {
     assert(view.update(ui, receiver, now, false));
     assert(ui.nextReset.remainingMinutes == 179 && ui.usage.fiveHour == 74);
     assert(!strcmp(ui.quotaStamp, "11-28 15:02") && !ui.revision[int(Page::Overview)]);
-    assert(!changes.take(2149));
-    assert(changes.take(2150) == ((1u << int(Page::Overview)) | (1u << int(Page::Today))));
+    assert(!changes.release(2149));
+    assert(changes.release(2150) == ((1u << int(Page::Overview)) | (1u << int(Page::Today))));
     assert(view.updateReset(ui, receiver, now + 60000, false));
     assert(!ui.revision[int(Page::Overview)] && ui.nextReset.remainingMinutes == 178);
     auto invalid = replace(reset, "\"remainingPercent\": 74", "\"remainingPercent\": 110");
@@ -405,7 +413,7 @@ void newsTests() {
     assert(ui.news.count == 0 && !ui.news.cached && !strcmp(ui.news.status, u8"暂无新闻"));
     PageChanges changes;
     changes.touch(News, 0);
-    assert(changes.take(5000) == (1u << int(Page::News)));
+    assert(changes.release(5000) == (1u << int(Page::News)));
     std::puts("PASS NEWS size, order, optional fields, HTTP faults, cache identity and recovery");
 }
 
@@ -580,13 +588,14 @@ int main(int argc, char **argv) {
     changes.touch(Quota, 0);
     changes.touch(Feed, 100);
     changes.touch(Feed, 150);
-    assert(changes.take(999) == 0);
-    assert(changes.take(1000) == ((1u << int(Page::Overview)) | (1u << int(Page::Feed))));
-    assert(changes.take(60000) == 0);
+    assert(changes.release(999) == 0);
+    assert(changes.release(1000) == ((1u << int(Page::Overview)) | (1u << int(Page::Feed))));
+    assert(changes.release(60000) == 0);
+    changes.presented(Page::Overview);
     changes.touch(Weather, 60000);
-    assert(changes.take(60850) == (1u << int(Page::Today)));
+    assert(changes.release(60850) == (1u << int(Page::Today)));
     changes.touch(PhoneMusic, 61000);
-    assert(changes.take(61850) == ((1u << int(Page::Overview)) | (1u << int(Page::Music)) |
+    assert(changes.release(61850) == ((1u << int(Page::Overview)) | (1u << int(Page::Music)) |
                                     (1u << int(Page::Connections))));
     manifest();
     calendarConfigTests();
@@ -728,7 +737,7 @@ int main(int argc, char **argv) {
     assert(!CacheTests::load(cachePath, false, rebooted, 7, at, GitHub));
     PageChanges githubChanges;
     githubChanges.touch(GitHub, 1);
-    assert(githubChanges.take(5001) == (1u << int(Page::GitHub)));
+    assert(githubChanges.release(5001) == (1u << int(Page::GitHub)));
     std::cout << "PASS GitHub: content watermark, TTL, isolation from NVS, size, reboot, generation, torn record, page mask.\n";
     MountTests::run();
     CacheTests::run(replace(quota,"15:00:00","14:59:00"),quota,at);
