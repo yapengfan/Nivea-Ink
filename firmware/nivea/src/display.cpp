@@ -75,15 +75,22 @@ bool Display::refreshQuota(QuotaMono::Delta &delta, uint32_t &elapsedMs)
         return false;
     constexpr auto box = QuotaMono::Window;
     constexpr Rect_t area{box.x, box.y, box.w, box.h};
-    // A row-time value from the existing gray waveform tables. The 1-bit
-    // API takes it directly, unlike epd_push_pixels' scaled clear time.
-    constexpr int PulseTime = 50;
+    // In BLACK_ON_WHITE and WHITE_ON_WHITE, the 4-bit LUT makes 15 a
+    // no-op and 0 a full waveform. Its window padding also uses 15.
+    alignas(uint32_t) uint8_t sparse[box.w * box.h / 2];
+    const auto drive = [&](const QuotaMono::Mask &mask, DrawMode_t mode) {
+        for (size_t i = 0; i < sizeof sparse; ++i) {
+            const unsigned pair = (mask[i / 4] >> (2 * (i % 4))) & 3;
+            sparse[i] = uint8_t(((pair & 1) ? 0 : 0x0f) | ((pair & 2) ? 0 : 0xf0));
+        }
+        epd_draw_image(area, sparse, mode);
+    };
     const auto start = millis();
     epd_poweron();
     if (delta.removed)
-        epd_draw_frame_1bit(area, delta.erase.data(), WHITE_ON_BLACK, PulseTime);
-    if (delta.added)
-        epd_draw_frame_1bit(area, delta.ink.data(), BLACK_ON_WHITE, PulseTime);
+        drive(delta.erase, WHITE_ON_WHITE);
+    if (delta.added && epd_pipeline_ready())
+        drive(delta.ink, BLACK_ON_WHITE);
     epd_poweroff();
     elapsedMs = millis() - start;
     return epd_pipeline_ready();

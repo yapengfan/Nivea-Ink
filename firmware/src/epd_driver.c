@@ -315,18 +315,13 @@ void IRAM_ATTR calc_epd_input_1bpp(uint8_t *line_data, uint8_t *epd_input,
 {
     uint32_t *wide_epd_input = (uint32_t *)epd_input;
 
+    // this is reversed for little-endian, but this is later compensated
+    // through the output peripheral.
     for (uint32_t j = 0; j < EPD_WIDTH / 16; j++)
     {
         uint8_t v1 = *(line_data++);
         uint8_t v2 = *(line_data++);
-        // Match calc_epd_input_4bpp's byte order on the H716 LCD DMA path.
-#if USER_I2S_REG
-        const uint32_t dark = (lut_1bpp[v1] << 16) | lut_1bpp[v2];
-#else
-        const uint32_t dark = lut_1bpp[v1] | (lut_1bpp[v2] << 16);
-#endif
-        // Each active pixel is 01 (dark) or 10 (clear). Zero remains a no-op.
-        wide_epd_input[j] = mode == WHITE_ON_BLACK ? dark << 1 : dark;
+        wide_epd_input[j] = (lut_1bpp[v1] << 16) | lut_1bpp[v2];
     }
 }
 
@@ -766,7 +761,6 @@ void IRAM_ATTR epd_draw_grayscale_image(Rect_t area, uint8_t *data)
 void IRAM_ATTR epd_draw_frame_1bit(Rect_t area, uint8_t *ptr,
                                    DrawMode_t mode, int32_t time)
 {
-    skipping = 0;
     epd_start_frame();
     uint8_t line[EPD_WIDTH / 8];
     memset(line, 0, sizeof(line));
@@ -839,7 +833,7 @@ void IRAM_ATTR epd_draw_frame_1bit(Rect_t area, uint8_t *ptr,
             lp = line;
         }
         calc_epd_input_1bpp(lp, epd_get_current_buffer(), mode);
-        write_row(time);
+        epd_output_row(time);
         if (shifted)
         {
             memset(line, 0, sizeof(line));
@@ -850,7 +844,6 @@ void IRAM_ATTR epd_draw_frame_1bit(Rect_t area, uint8_t *ptr,
         epd_output_row(time);
     }
     epd_end_frame();
-    skipping = 0;
 }
 
 

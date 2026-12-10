@@ -81,13 +81,12 @@ void epd_poweroff() {
     panel.clear();
     if (simulatePhaseTime) ticks += 3;
 }
-void epd_draw_frame_1bit(Rect_t area, uint8_t *mask, DrawMode_t mode, int32_t time) {
+void epd_draw_image(Rect_t area, uint8_t *pixels, DrawMode_t mode) {
     const auto box = QuotaMono::Window;
     assert(area.x == box.x && area.y == box.y && area.w == box.w && area.h == box.h);
-    assert(time == 50 && (panel == "on" || panel == "on mono"));
-    assert(std::any_of(mask, mask + QuotaMono::Mask{}.size(), [](uint8_t byte) { return byte != 0; }));
+    assert(panel == "on" || panel == "on mono");
     if (panel == "on") ++partialDraws;
-    if (mode == WHITE_ON_BLACK) {
+    if (mode == WHITE_ON_WHITE) {
         assert(panel == "on");
         ++erasePasses;
     } else {
@@ -95,15 +94,20 @@ void epd_draw_frame_1bit(Rect_t area, uint8_t *mask, DrawMode_t mode, int32_t ti
         ++inkPasses;
     }
     Canvas visible(paper);
+    unsigned driven = 0;
     for (int y = 0; y < area.h; ++y) {
         for (int x = 0; x < area.w; ++x) {
-            if (!(mask[y * QuotaMono::Stride + x / 8] & (1u << (x % 8))))
+            const auto nibble = (pixels[y * (area.w / 2) + x / 2] >> (4 * (x % 2))) & 15;
+            if (nibble == 15)
                 continue;
-            const bool erase = mode == WHITE_ON_BLACK;
+            assert(nibble == 0);
+            ++driven;
+            const bool erase = mode == WHITE_ON_WHITE;
             assert(visible.sample(area.x + x, area.y + y) == (erase ? 0 : 15));
             visible.pixel(area.x + x, area.y + y, erase ? 15 : 0);
         }
     }
+    assert(driven > 0);
     panel = "on mono";
 }
 class TwoWire {};
@@ -915,7 +919,7 @@ void application(const char *folder) {
     const auto resetDraws = draws;
     const auto resetSuccesses = data.refreshes;
     // Simulate clock projections, independent of the RTC mock's initial date.
-    data.nextReset = {900, 61, false};
+    data.nextReset = {900, 48, false};
     auto showReset = [&] {
         ticks += 500;
         data.changed(Page::Overview, RefreshSource::QuotaReset);
@@ -923,12 +927,12 @@ void application(const char *folder) {
     };
     showReset(); // Target time and status outside the mono window change.
     assert(draws == resetDraws + 1 && partialDraws == 0);
-    for (int minutes = 60; minutes >= 53; --minutes) {
+    for (const int minutes : {47, 46, 6000, 5999, 60, 59, 41, 40}) {
         data.nextReset.remainingMinutes = minutes;
         showReset();
     }
     assert(draws == resetDraws + 1 && partialDraws == 8 && erasePasses > 0 && inkPasses > 0);
-    data.nextReset.remainingMinutes = 52;
+    data.nextReset.remainingMinutes = 39;
     showReset(); // Bounded run reconditions on this update.
     assert(draws == resetDraws + 2 && partialDraws == 8);
     data.nextReset.remainingMinutes = 0;
@@ -938,7 +942,7 @@ void application(const char *folder) {
     showReset();
     assert(draws == resetDraws + 4 && partialDraws == 8);
     assert(data.refreshes == resetSuccesses + 12 && data.portraitIndex == 0);
-    std::puts("PASS Quota mono both polarities, eight-minute cap, due and unavailable full fallback");
+    std::puts("PASS Quota sparse 48->47->46, hour width change, both polarities, cap and full fallback");
     for (int i = 0; i < 2000; ++i)
         loop();
     assert(draws == 5);
@@ -1099,6 +1103,21 @@ int main(int argc, char **argv) {
     failDraw = false;
     assert(!timingDisplay.refresh(&timing) && !timing.started);
     assert(timingDisplay.begin());
+    const auto window = QuotaMono::Window;
+    auto canvas = timingDisplay.canvas();
+    canvas.pixel(window.x, window.y, 0);
+    canvas.pixel(window.x + window.w, window.y, 9); // Immediately outside.
+    const auto oldMask = QuotaMono::rasterize(canvas);
+    assert(timingDisplay.refresh());
+    canvas.pixel(window.x, window.y, 15);
+    canvas.pixel(window.x + window.w - 1, window.y + window.h - 1, 0);
+    const auto newMask = QuotaMono::rasterize(canvas);
+    auto edges = QuotaMono::difference(oldMask, newMask);
+    assert(edges.removed == 1 && edges.added == 1);
+    uint32_t elapsed = 0;
+    assert(timingDisplay.refreshQuota(edges, elapsed));
+    assert(Canvas(paper).sample(window.x + window.w, window.y) == 9);
+    std::puts("PASS Quota sparse first and last window pixels, adjacent gray pixel preserved");
     simulatePhaseTime = true;
     ticks = UINT32_MAX - 5;
     assert(timingDisplay.refresh(&timing) && timing.started);

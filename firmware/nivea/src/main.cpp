@@ -175,7 +175,7 @@ void present(uint32_t now) {
     Display::RefreshTiming timing{};
     const auto attempt = ++refreshAttempts;
     Serial.printf("[PAGE] %s / begin attempt=%u sources=0x%x mode=%s\n",
-                  page, attempt, sources, partial ? "quota_mono" : "full");
+                  page, attempt, sources, partial ? "quota_sparse" : "full");
     unsigned erased = 0, drawn = 0;
     bool ok;
     if (partial) {
