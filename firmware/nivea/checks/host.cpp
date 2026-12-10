@@ -54,6 +54,7 @@ Read load(Record &) { return Read::Missing; }
 bool save(const Record &) { ++focusWrites; return true; }
 }
 TestSerial Serial;
+TestEsp ESP;
 uint32_t millis() { return ticks; }
 void delay(unsigned n) { ticks += n; }
 bool psramFound() { return hasPsram; }
@@ -156,6 +157,7 @@ void Power::noteUserActivity(uint32_t) {}
 void Power::noteWork(uint32_t) {}
 void Power::update(uint32_t) {}
 uint32_t Power::loopDelayMs() { return 1; }
+const char *Power::modeLabel() { return "ACTIVE"; }
 
 namespace {
 void send(InputKind kind, int count, int x = 0, int y = 0) {
