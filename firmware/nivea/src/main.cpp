@@ -23,6 +23,10 @@ Page visiblePage = Page::Count;
 uint16_t requestedSources = uint16_t(RefreshSource::Boot);
 uint32_t refreshAttempts = 0;
 uint32_t unchangedFrames = 0;
+QuotaMono::Mask visibleQuota{};
+uint64_t visibleOutsideQuota = 0;
+unsigned quotaPartials = 0;
+constexpr unsigned MaxQuotaPartials = 8;
 
 int64_t focusWall(uint32_t now) {
     return focusWallAnchor == Focus::NoWall ? Focus::NoWall : focusWallAnchor + (now - focusWallTick);
@@ -95,14 +99,29 @@ void input(const InputEvent &event, uint32_t now) {
         refresh.request();
     }
 }
-uint64_t renderFrame() {
+struct RenderedFrame {
+    uint64_t fingerprint = 14695981039346656037ULL;
+    uint64_t outsideQuota = fingerprint;
+    QuotaMono::Mask quota{};
+};
+
+RenderedFrame renderFrame() {
     display.clearFrame();
     auto canvas = display.canvas();
     drawPage(canvas, navigation, state);
-    uint64_t fingerprint = 14695981039346656037ULL;
-    for (size_t i = 0; i < Display::FrameBytes; ++i)
-        fingerprint = (fingerprint ^ display.pixels()[i]) * 1099511628211ULL;
-    return fingerprint;
+    RenderedFrame frame;
+    const bool overview = navigation.page == Page::Overview;
+    if (overview)
+        frame.quota = QuotaMono::rasterize(canvas);
+    for (int y = 0; y < Display::Height; ++y) {
+        for (int x = 0; x < Display::Width; x += 2) {
+            const auto byte = display.pixels()[(y * Display::Width + x) / 2];
+            frame.fingerprint = (frame.fingerprint ^ byte) * 1099511628211ULL;
+            if (overview && !QuotaMono::Window.contains(x, y))
+                frame.outsideQuota = (frame.outsideQuota ^ byte) * 1099511628211ULL;
+        }
+    }
+    return frame;
 }
 void present(uint32_t now) {
     const uint32_t version = state.revision[int(navigation.page)];
@@ -122,21 +141,25 @@ void present(uint32_t now) {
     }
     reconcileDetails(navigation, state);
     static uint64_t lastFrame = 0;
-    auto fingerprint = renderFrame();
+    auto frame = renderFrame();
+    const auto sources = unsigned(requestedSources | state.refreshSources[int(navigation.page)]);
+    const bool partial = state.refreshes && navigation.page == Page::Overview &&
+                         visiblePage == Page::Overview && sources == unsigned(RefreshSource::QuotaReset) &&
+                         quotaPartials < MaxQuotaPartials && frame.outsideQuota == visibleOutsideQuota &&
+                         frame.quota != visibleQuota;
     const bool overviewUpdate = navigation.page == Page::Overview &&
                                 (visiblePage != Page::Overview || visibleRevision != version);
     // Compare with the currently displayed portrait first, so rotation never creates a refresh.
-    if (state.refreshes && lastFrame != fingerprint && overviewUpdate &&
+    if (!partial && state.refreshes && lastFrame != frame.fingerprint && overviewUpdate &&
         state.art && state.art->alternates && state.art->alternateCount) {
         state.portraitIndex = state.portraitIndex < state.art->alternateCount ? state.portraitIndex + 1 : 0;
-        fingerprint = renderFrame();
+        frame = renderFrame();
     }
-    const bool different = !state.refreshes || lastFrame != fingerprint;
-    const auto sources = unsigned(requestedSources | state.refreshSources[int(navigation.page)]);
+    const bool different = !state.refreshes || lastFrame != frame.fingerprint;
     requestedSources = 0;
     state.refreshSources[int(navigation.page)] = 0;
     const char *page = Routes[int(navigation.page)].name;
-    lastFrame = fingerprint;
+    lastFrame = frame.fingerprint;
     visiblePage = navigation.page;
     visibleRevision = version;
     refresh.finished(millis());
@@ -151,8 +174,20 @@ void present(uint32_t now) {
     }
     Display::RefreshTiming timing{};
     const auto attempt = ++refreshAttempts;
-    Serial.printf("[PAGE] %s / begin attempt=%u sources=0x%x\n", page, attempt, sources);
-    if (!display.refresh(&timing)) {
+    Serial.printf("[PAGE] %s / begin attempt=%u sources=0x%x mode=%s\n",
+                  page, attempt, sources, partial ? "quota_mono" : "full");
+    unsigned erased = 0, drawn = 0;
+    bool ok;
+    if (partial) {
+        auto delta = QuotaMono::difference(visibleQuota, frame.quota);
+        erased = delta.removed;
+        drawn = delta.added;
+        ok = display.refreshQuota(delta, timing.totalMs);
+        timing.started = timing.totalMs != 0 || ok;
+    } else {
+        ok = display.refresh(&timing);
+    }
+    if (!ok) {
         Serial.printf("[PAGE] %s / failed attempt=%u successes=%u started=%u clear_ms=%u gray_ms=%u total_ms=%u\n",
                       page, attempt, state.refreshes, unsigned(timing.started),
                       timing.clearMs, timing.grayMs, timing.totalMs);
@@ -164,12 +199,18 @@ void present(uint32_t now) {
     }
     refresh.finished(millis());
     ++state.refreshes;
+    quotaPartials = partial ? quotaPartials + 1 : 0;
+    if (navigation.page == Page::Overview) {
+        visibleQuota = frame.quota;
+        visibleOutsideQuota = frame.outsideQuota;
+    }
     rememberPresentedRows(navigation, state);
     focusPresented = navigation.page == Page::Focus;
     if (focusPresented)
         presentedFocus = state.focus;
-    Serial.printf("[PAGE] %s / refresh %u attempt=%u clear_ms=%u gray_ms=%u total_ms=%u\n",
-                  page, state.refreshes, attempt, timing.clearMs, timing.grayMs, timing.totalMs);
+    Serial.printf("[PAGE] %s / refresh %u attempt=%u clear_ms=%u gray_ms=%u total_ms=%u erase=%u ink=%u\n",
+                  page, state.refreshes, attempt, timing.clearMs, timing.grayMs, timing.totalMs,
+                  erased, drawn);
 }
 } // namespace
 ProductData &Application::data() { return state; }

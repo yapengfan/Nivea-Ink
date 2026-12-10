@@ -19,6 +19,8 @@ namespace {
 uint8_t *frame = nullptr;
 uint32_t ticks = 0;
 unsigned draws = 0, samples = 0, allocations = 0;
+unsigned partialDraws = 0, erasePasses = 0, inkPasses = 0;
+uint8_t paper[Canvas::FrameBytes]{};
 unsigned focusWrites = 0;
 bool hasPsram = true, failAlloc = false;
 std::string panel;
@@ -68,13 +70,41 @@ void epd_draw_grayscale_image(Rect r, uint8_t *p) {
     assert(panel == "on clear" && r.w == 960 && r.h == 540 && p == frame);
     panel += " draw";
     ++draws;
+    std::memcpy(paper, p, sizeof paper);
     if (simulatePhaseTime) ticks += 11;
     if (failDraw) pipelineReady = false;
 }
 void epd_poweroff() {
-    assert(panel == "on clear draw");
+    assert(panel == "on clear draw" || panel == "on mono");
+    if (panel == "on mono")
+        assert(std::memcmp(paper, frame, sizeof paper) == 0);
     panel.clear();
     if (simulatePhaseTime) ticks += 3;
+}
+void epd_draw_frame_1bit(Rect_t area, uint8_t *mask, DrawMode_t mode, int32_t time) {
+    const auto box = QuotaMono::Window;
+    assert(area.x == box.x && area.y == box.y && area.w == box.w && area.h == box.h);
+    assert(time == 50 && (panel == "on" || panel == "on mono"));
+    assert(std::any_of(mask, mask + QuotaMono::Mask{}.size(), [](uint8_t byte) { return byte != 0; }));
+    if (panel == "on") ++partialDraws;
+    if (mode == WHITE_ON_BLACK) {
+        assert(panel == "on");
+        ++erasePasses;
+    } else {
+        assert(mode == BLACK_ON_WHITE);
+        ++inkPasses;
+    }
+    Canvas visible(paper);
+    for (int y = 0; y < area.h; ++y) {
+        for (int x = 0; x < area.w; ++x) {
+            if (!(mask[y * QuotaMono::Stride + x / 8] & (1u << (x % 8))))
+                continue;
+            const bool erase = mode == WHITE_ON_BLACK;
+            assert(visible.sample(area.x + x, area.y + y) == (erase ? 0 : 15));
+            visible.pixel(area.x + x, area.y + y, erase ? 15 : 0);
+        }
+    }
+    panel = "on mono";
 }
 class TwoWire {};
 bool Services::begin() { return true; }
@@ -882,19 +912,47 @@ void application(const char *folder) {
     assert(draws == 1 && allocations == 1 && samples == 10);
     auto &data = Application::data();
     assert(data.portraitIndex == 0);
+    const auto resetDraws = draws;
+    const auto resetSuccesses = data.refreshes;
+    // Simulate clock projections, independent of the RTC mock's initial date.
+    data.nextReset = {900, 61, false};
+    auto showReset = [&] {
+        ticks += 500;
+        data.changed(Page::Overview, RefreshSource::QuotaReset);
+        loop();
+    };
+    showReset(); // Target time and status outside the mono window change.
+    assert(draws == resetDraws + 1 && partialDraws == 0);
+    for (int minutes = 60; minutes >= 53; --minutes) {
+        data.nextReset.remainingMinutes = minutes;
+        showReset();
+    }
+    assert(draws == resetDraws + 1 && partialDraws == 8 && erasePasses > 0 && inkPasses > 0);
+    data.nextReset.remainingMinutes = 52;
+    showReset(); // Bounded run reconditions on this update.
+    assert(draws == resetDraws + 2 && partialDraws == 8);
+    data.nextReset.remainingMinutes = 0;
+    showReset(); // WAITING FOR SYNC extends outside the window.
+    assert(draws == resetDraws + 3 && partialDraws == 8);
+    data.nextReset = {};
+    showReset();
+    assert(draws == resetDraws + 4 && partialDraws == 8);
+    assert(data.refreshes == resetSuccesses + 12 && data.portraitIndex == 0);
+    std::puts("PASS Quota mono both polarities, eight-minute cap, due and unavailable full fallback");
     for (int i = 0; i < 2000; ++i)
         loop();
-    assert(draws == 1);
+    assert(draws == 5);
     ticks += 500;
     data.changed(Page::Overview); // A revision alone is not a visible data change.
     loop();
-    assert(draws == 1 && data.portraitIndex == 0);
+    assert(draws == 5 && data.portraitIndex == 0);
     for (unsigned i = 1; i <= 4; ++i) {
         ticks += 500;
         data.usage.today = i * 1000;
-        data.changed(Page::Overview);
+        // Even a reset-tagged update must fall back if other pixels changed.
+        data.changed(Page::Overview, RefreshSource::QuotaReset);
         loop();
-        assert(draws == 1 + i && data.portraitIndex == i % 4);
+        assert(draws == 5 + i && data.portraitIndex == i % 4);
     }
     const auto portraitDraws = draws - 1;
     ticks += 340;
@@ -967,7 +1025,8 @@ void application(const char *folder) {
     const auto completed = Application::data().refreshes;
     ticks += 500;
     send(InputKind::UserPressed, 0);
-    assert(draws == previous + 1 && completed == previous && Application::data().refreshes == completed);
+    assert(draws == previous + 1 && completed == previous + partialDraws &&
+           Application::data().refreshes == completed);
 }
 } // namespace
 void uiTypography() {

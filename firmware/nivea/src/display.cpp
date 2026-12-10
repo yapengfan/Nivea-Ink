@@ -68,6 +68,27 @@ void Display::clearFrame()
     memset(frame_, White, FrameBytes);
 }
 
+bool Display::refreshQuota(QuotaMono::Delta &delta, uint32_t &elapsedMs)
+{
+    elapsedMs = 0;
+    if (!frame_ || !epd_pipeline_ready() || (!delta.removed && !delta.added))
+        return false;
+    constexpr auto box = QuotaMono::Window;
+    constexpr Rect_t area{box.x, box.y, box.w, box.h};
+    // A row-time value from the existing gray waveform tables. The 1-bit
+    // API takes it directly, unlike epd_push_pixels' scaled clear time.
+    constexpr int PulseTime = 50;
+    const auto start = millis();
+    epd_poweron();
+    if (delta.removed)
+        epd_draw_frame_1bit(area, delta.erase.data(), WHITE_ON_BLACK, PulseTime);
+    if (delta.added)
+        epd_draw_frame_1bit(area, delta.ink.data(), BLACK_ON_WHITE, PulseTime);
+    epd_poweroff();
+    elapsedMs = millis() - start;
+    return epd_pipeline_ready();
+}
+
 bool Display::refresh(RefreshTiming *timing)
 {
     if (timing)

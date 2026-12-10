@@ -1,6 +1,7 @@
 #pragma once
 
 #include "canvas.h"
+#include "quota_mono.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -18,6 +19,7 @@ public:
         bool started = false;
     };
     bool refresh(RefreshTiming *timing = nullptr);
+    bool refreshQuota(QuotaMono::Delta &delta, uint32_t &elapsedMs);
     const uint8_t *pixels() const { return frame_; }
 
 private:
