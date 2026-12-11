@@ -134,7 +134,7 @@ bool Display::refresh(RefreshTiming *timing)
 {
     if (timing)
         *timing = {};
-    if (!frame_ || !epd_pipeline_ready())
+    if (!frame_ || !epd_recover_pipeline())
         return false;
     if (firstRefresh_) {
         logHeap("before first refresh");
@@ -159,11 +159,8 @@ bool Display::refresh(RefreshTiming *timing)
         firstRefresh_ = false;
         logHeap("after first refresh");
     }
-    if (!epd_pipeline_ready()) {
-        std::free(frame_);
-        frame_ = nullptr;
+    if (!epd_pipeline_ready())
         return false;
-    }
     partials_ = 0;
     partialArea_ = 0;
     commit();

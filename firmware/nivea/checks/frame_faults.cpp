@@ -20,6 +20,9 @@ static UBaseType_t priority;
 static UBaseType_t uxTaskPriorityGet(void *) { return priority; }
 static void vTaskPrioritySet(void *, UBaseType_t p) { priority = p; }
 static bool cancelled, wedged, frame_pipeline_ok;
+static int queuedRows, skipping;
+static int *output_queue;
+static int xQueueReset(int *queue) { *queue = 0; return pdPASS; }
 static void cancel_frame() { cancelled = true; }
 static bool frame_cancelled() { return cancelled; }
 static void clear_cancel() { cancelled = false; }
@@ -63,10 +66,20 @@ static void run(int sf, int tf, int timeout, bool stuck = false) {
     assert(released == semCalls - (sf ? 1 : 0));
     assert(deleted == starts - (tf ? 1 : 0));
     assert(normal ? starts == 30 : starts <= (timeout ? ((timeout+1)/2)*2 : 2));
+    if (!normal) {
+        queuedRows = 4;
+        skipping = 2;
+        output_queue = &queuedRows;
+        assert(epd_recover_pipeline());
+        assert(frame_pipeline_ok && !cancelled && !queuedRows && !skipping);
+    }
 }
 int main() {
     run(0,0,0); run(1,0,0); run(2,0,0);
     run(0,1,0); run(0,2,0); run(0,0,1); run(0,0,2); run(0,0,17);
     run(0,0,1,true);
-    std::puts("PASS 15 frames, both semaphore/task creation failures, either completion timeout, quiescent cleanup and fail-stop");
+    output_queue = nullptr;
+    frame_pipeline_ok = false;
+    assert(!epd_recover_pipeline());
+    std::puts("PASS worker faults, queue recovery after quiescence, and fail-stop");
 }

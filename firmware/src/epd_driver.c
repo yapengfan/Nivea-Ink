@@ -748,13 +748,6 @@ void epd_copy_to_framebuffer(Rect_t image_area, uint8_t *image_data,
 void IRAM_ATTR epd_draw_grayscale_image(Rect_t area, uint8_t *data)
 {
     epd_draw_image(area, data, BLACK_ON_WHITE);
-    if (!frame_pipeline_ok && output_queue) {
-        // All started workers have acknowledged completion before a normal return.
-        vQueueDelete(output_queue);
-        output_queue = NULL;
-        free(conversion_lut);
-        conversion_lut = NULL;
-    }
 }
 
 

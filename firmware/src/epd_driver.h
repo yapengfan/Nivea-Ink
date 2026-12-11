@@ -17,8 +17,10 @@ extern "C" {
 
 #include <stdbool.h>
 
-/** False after allocation or frame worker failure. The product stops refreshing. */
+/** False after allocation or frame worker failure. */
 bool epd_pipeline_ready(void);
+/** Reset an initialized pipeline after a returned draw failure, with the panel powered off. */
+bool epd_recover_pipeline(void);
 #include <stdint.h>
 #include "utilities.h"
 /******************************************************************************/

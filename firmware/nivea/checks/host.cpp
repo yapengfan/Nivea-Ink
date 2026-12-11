@@ -76,6 +76,11 @@ size_t heap_caps_get_free_size(unsigned flags) {
 bool pipelineReady = true, failDraw = false;
 bool simulatePhaseTime = false;
 bool epd_pipeline_ready() { return pipelineReady; }
+bool epd_recover_pipeline() {
+    assert(panel.empty());
+    pipelineReady = true;
+    return true;
+}
 void epd_init() {}
 void epd_poweron() {
     assert(panel.empty());
@@ -1101,6 +1106,8 @@ void application(const char *folder) {
     assert(BridgeClient::background.pending(Page::Overview));
 
     const auto previous = draws;
+    const auto priorFaults = data.displayFaults;
+    const auto allocated = allocations;
     failDraw = true;
     ticks += 500;
     send(InputKind::UserPressed, 0);
@@ -1108,10 +1115,24 @@ void application(const char *folder) {
     assert(BridgeClient::background.pending(Page::Overview));
     const auto completed = Application::data().refreshes;
     ticks += 500;
-    send(InputKind::UserPressed, 0);
-    assert(draws == previous + 1 && completed == previous + partialDraws &&
-           Application::data().refreshes == completed);
-    std::puts("PASS unchanged frame starts no physical cooldown; driver failure retains pending revision");
+    loop();
+    assert(draws == previous + 1 && data.refreshes == completed);
+    ticks += 500;
+    loop();
+    assert(draws == previous + 2 && data.refreshes == completed && !pipelineReady);
+    assert(data.displayFaults == priorFaults + 1);
+
+    data.changed(Page::Overview, RefreshSource::QuotaReset);
+    failDraw = false;
+    ticks += 1998; // Including the previous loop's delay, 1999 ms have elapsed.
+    loop();
+    assert(draws == previous + 2 && BridgeClient::background.pending(Page::Overview));
+    loop();
+    assert(draws == previous + 3 && data.refreshes == completed + 1);
+    assert(pipelineReady && panel.empty() && allocations == allocated);
+    assert(!BridgeClient::background.pending(Page::Overview));
+    assert(!data.refreshSources[int(Page::Overview)]);
+    std::puts("PASS refresh backoff, retained revision and automatic full redraw using the same buffer");
 }
 } // namespace
 void uiTypography() {
@@ -1180,7 +1201,6 @@ int main(int argc, char **argv) {
     application(argc > 1 ? argv[1] : nullptr);
     Display timingDisplay;
     Display::RefreshTiming timing;
-    pipelineReady = true;
     failDraw = false;
     assert(!timingDisplay.refresh(&timing) && !timing.started);
     Display fullOnly;
@@ -1221,8 +1241,8 @@ int main(int argc, char **argv) {
     assert(!timingDisplay.refreshPartial(plan, timing) && timing.started && panel.empty());
     timingDisplay.plan(plan, true);
     assert(plan.mode == LocalRefresh::Mode::Full); // Failed output did not commit the shadow.
-    pipelineReady = true;
     failDraw = false;
+    assert(timingDisplay.refresh() && pipelineReady);
     std::puts("PASS merged tiles, distant regions, panel edges, exact gray guard, resource caps and failed shadow invalidation");
     simulatePhaseTime = true;
     ticks = UINT32_MAX - 5;

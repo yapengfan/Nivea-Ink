@@ -134,6 +134,100 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
         with patch('ble_transport.transport.BleakScanner.find_device_by_filter', find_device):
             self.assertEqual((await BleTransport()._find_target_device(1)).address, 'A1')
 
+    async def test_reconnect_accepts_missing_name_only_from_previous_gatt_peer(self):
+        tx = _transport()
+        device = FakeDevice()
+        with patch.object(tx, '_find_target_device', AsyncMock(return_value=device)), \
+             patch('ble_transport.transport.BleakClient', PairingClient):
+            await tx._connect_locked()
+            await tx._disconnect_locked(state=ConnectionState.DISCONNECTED, error=None)
+
+        async def find_device(matches, **kwargs):
+            nameless = SimpleNamespace(name=None, address=device.address.lower())
+            other = SimpleNamespace(name=None, address='AA:BB:CC:DD:EE:00')
+            service = SimpleNamespace(service_uuids=[SERVICE_UUID], local_name=None)
+            self.assertFalse(matches(other, service))
+            self.assertFalse(matches(nameless, SimpleNamespace(service_uuids=[], local_name=None)))
+            prototype = SimpleNamespace(service_uuids=[SERVICE_UUID], local_name='Nivea-Ink-POC')
+            self.assertFalse(matches(nameless, prototype))
+            self.assertTrue(matches(nameless, service))
+            return nameless
+
+        with patch('ble_transport.transport.BleakScanner.find_device_by_filter', find_device), \
+             patch('ble_transport.transport.BleakClient', PairingClient):
+            status = await tx._connect_locked()
+        self.assertTrue(status.connected)
+        self.assertEqual(status.generation, 2)
+        self.assertTrue(PairingClient.instances[-1].pair_requested)
+
+    async def test_publisher_connect_joins_in_progress_auto_reconnect(self):
+        tx = _transport()
+        scan_started = asyncio.Event()
+        finish_scan = asyncio.Event()
+
+        async def find_device(_timeout):
+            scan_started.set()
+            await finish_scan.wait()
+            return FakeDevice()
+
+        with patch.object(tx, '_find_target_device', AsyncMock(side_effect=find_device)) as scan, \
+             patch('ble_transport.transport.BleakClient', PairingClient):
+            reconnect = asyncio.create_task(tx._reconnect_loop())
+            tx._reconnect_task = reconnect
+            await scan_started.wait()
+            publisher = asyncio.create_task(tx._connect_public(None))
+            await asyncio.sleep(0)
+            finish_scan.set()
+            status = await publisher
+            await reconnect
+
+        self.assertTrue(status.connected)
+        self.assertEqual(status.generation, 1)
+        scan.assert_awaited_once()
+        self.assertEqual(len(PairingClient.instances), 1)
+
+    async def test_cancelled_gatt_setup_disconnects_unpublished_client(self):
+        tx = _transport()
+        setup_started = asyncio.Event()
+
+        class BlockingClient(PairingClient):
+            async def start_notify(self, char, callback):
+                setup_started.set()
+                await asyncio.Future()
+
+        with patch.object(tx, '_find_target_device', AsyncMock(return_value=FakeDevice())), \
+             patch('ble_transport.transport.BleakClient', BlockingClient):
+            task = asyncio.create_task(tx._connect_locked())
+            await setup_started.wait()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        self.assertFalse(PairingClient.instances[0].is_connected)
+        self.assertIsNone(tx._client)
+
+    async def test_auto_reconnect_preserves_a_publisher_connection_made_during_backoff(self):
+        tx = _transport(TransportConfig(reconnect_backoff_initial=0.05))
+        backing_off = asyncio.Event()
+
+        def on_status(status):
+            if status.state == ConnectionState.RECONNECTING and status.last_error:
+                backing_off.set()
+
+        tx._on_status_change = on_status
+        devices = [BleConnectionError("scan timed out"), FakeDevice()]
+        with patch.object(tx, '_find_target_device', AsyncMock(side_effect=devices)) as scan, \
+             patch('ble_transport.transport.BleakClient', PairingClient):
+            reconnect = asyncio.create_task(tx._reconnect_loop())
+            tx._reconnect_task = reconnect
+            await asyncio.wait_for(backing_off.wait(), 1)
+            status = await tx._connect_public(None)
+            await asyncio.wait_for(reconnect, 1)
+
+        self.assertTrue(status.connected)
+        self.assertEqual(tx.connection_status, status)
+        self.assertEqual(scan.await_count, 2)
+
     async def test_connect_pairs_and_reports_encrypted_link(self):
         tx = _transport()
         with patch.object(tx, '_find_target_device', AsyncMock(return_value=FakeDevice())), \

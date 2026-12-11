@@ -147,6 +147,7 @@ class BleTransport:
 
         # Owned exclusively by self._loop:
         self._client: BleakClient | None = None
+        self._last_connected_address: str | None = None
         self._op_lock: asyncio.Lock | None = None
         self._tx_lock: asyncio.Lock | None = None
         self._reconnect_task: asyncio.Task[None] | None = None
@@ -335,7 +336,8 @@ class BleTransport:
 
     async def _connect_public(self, timeout: float | None) -> ConnectionStatus:
         self._manual_disconnect = False
-        await self._cancel_reconnect_task()
+        # The publisher may call connect while auto-reconnect owns this lock.
+        # Let the existing scan/GATT setup finish and reuse its connection.
         assert self._op_lock is not None
         async with self._op_lock:
             return await self._connect_locked(timeout=timeout)
@@ -367,21 +369,29 @@ class BleTransport:
         target_uuid = self.config.service_uuid.lower()
         target_addr = self.config.device_address.lower() if self.config.device_address else None
         target_name = self.config.device_name
+        saw_service = False
 
         def matches(device, adv_data) -> bool:
-            if target_addr and (device.address or "").lower() != target_addr:
+            nonlocal saw_service
+            address = (device.address or "").lower()
+            if target_addr and address != target_addr:
                 return False
             if target_uuid not in {uuid.lower() for uuid in (adv_data.service_uuids or [])}:
                 return False
-            # The prototype advertises the same service. Wait for the formal name
-            # in the scan response before sending any Bridge data.
+            saw_service = True
             name = adv_data.local_name or device.name
-            return target_name is None or name == target_name
+            if target_name is None or name == target_name:
+                return True
+            # The prototype shares this UUID. Only an address that already
+            # passed the GATT handshake may reconnect without a scan-response name.
+            return not name and address == self._last_connected_address
 
         device = await BleakScanner.find_device_by_filter(matches, timeout=scan_timeout)
         if device is None:
+            detail = "service seen; no matching device name" if saw_service else "no matching service advertisement"
             raise BleConnectionError(
-                f"H716 BLE device not found (service={self.config.service_uuid}, timeout={scan_timeout:.1f}s)"
+                f"H716 BLE device not found (service={self.config.service_uuid}, "
+                f"timeout={scan_timeout:.1f}s): {detail}"
             )
         return device
 
@@ -418,6 +428,7 @@ class BleTransport:
             raise BleConnectionError(f"BLE connect failed: {exc}") from exc
 
         self._client = client
+        self._last_connected_address = device.address.lower() if device.address else None
         mtu = int(getattr(client, "mtu_size", 23) or 23)
         self._connection_generation += 1
         return self._update_status(
@@ -479,7 +490,9 @@ class BleTransport:
             await client.start_notify(self.config.ack_char_uuid, self._on_ack_notification)
             if self.config.pair:
                 await self._await_encrypted_link(client)
-        except Exception:
+            if not client.is_connected:
+                raise BleConnectionError("BLE link disconnected during GATT setup")
+        except (Exception, asyncio.CancelledError):
             await self._safe_cleanup_client(client)
             raise
         return client
@@ -514,7 +527,7 @@ class BleTransport:
                     await client.stop_notify(self.config.ack_char_uuid)
                 except Exception:
                     pass
-                await client.disconnect()
+            await client.disconnect()
         except Exception:
             pass
 
@@ -559,17 +572,20 @@ class BleTransport:
         attempts = 0
         try:
             while not self._closed and not self._manual_disconnect and self.config.auto_reconnect:
-                attempts += 1
-                self._update_status(
-                    state=ConnectionState.RECONNECTING,
-                    connected=False,
-                    reconnect_attempts=attempts,
-                )
                 try:
                     assert self._op_lock is not None
                     async with self._op_lock:
                         if self._closed or self._manual_disconnect:
                             return
+                        # A publisher may have connected while we were in backoff.
+                        if self._client is not None and self._client.is_connected:
+                            return
+                        attempts += 1
+                        self._update_status(
+                            state=ConnectionState.RECONNECTING,
+                            connected=False,
+                            reconnect_attempts=attempts,
+                        )
                         await self._connect_locked()
                         return
                 except Exception as exc:

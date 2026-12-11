@@ -1,4 +1,17 @@
 // Included by epd_driver.c and the deterministic host RTOS fault double.
+bool epd_recover_pipeline(void) {
+    if (frame_pipeline_ok)
+        return true;
+    if (!output_queue || xQueueReset(output_queue) != pdPASS)
+        return false;
+    // A returned draw has joined both workers. Discard any rows they left
+    // queued and reset the row-skip state before a full panel redraw.
+    clear_cancel();
+    skipping = 0;
+    frame_pipeline_ok = true;
+    return true;
+}
+
 // A completion means the worker has made its last access to the panel and parameters.
 static bool finish_worker(TaskHandle_t task, SemaphoreHandle_t done) {
     if (!task)

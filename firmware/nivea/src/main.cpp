@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <algorithm>
 #include <esp_heap_caps.h>
 #if defined(ARDUINO_ARCH_ESP32)
 #include <freertos/FreeRTOS.h>
@@ -25,6 +26,8 @@ bool focusPresented = false;
 int64_t focusWallAnchor = Focus::NoWall;
 uint32_t focusWallTick = 0;
 bool displayReady = false;
+uint32_t displayFailedAt = 0, displayRetryDelay = 0;
+constexpr uint32_t DisplayRetryInitialMs = 1000, DisplayRetryMaxMs = 60000;
 uint32_t lastClockRead = 0, visibleRevision = 0;
 Page visiblePage = Page::Count;
 
@@ -121,7 +124,8 @@ void present() {
     const auto pageId = navigation.page;
     const auto index = int(pageId);
     const uint32_t version = state.revision[index];
-    if (!displayReady || !refresh.allows(millis()) ||
+    const auto now = millis();
+    if (!displayReady || now - displayFailedAt < displayRetryDelay || !refresh.allows(now) ||
         (!requestedSources && !state.refreshSources[index] &&
          visiblePage == pageId && visibleRevision == version))
         return;
@@ -179,11 +183,21 @@ void present() {
             state.portraitIndex = previousPortrait;
             visiblePage = Page::Count; // The waveform may have changed some pixels.
             focusPresented = false;
-            BridgeClient::recordDisplayFault(state);
-            displayReady = false;
-            state.record("Display pipeline stopped");
-            Serial.println("[DISPLAY] refresh failed; display disabled");
+            displayFailedAt = millis();
+            if (displayRetryDelay == 0) {
+                BridgeClient::recordDisplayFault(state);
+                state.record("Display recovery pending");
+                displayRetryDelay = DisplayRetryInitialMs;
+            } else {
+                displayRetryDelay = std::min(DisplayRetryMaxMs, displayRetryDelay * 2);
+            }
+            Serial.printf("[DISPLAY] full refresh retry in %u ms\n", unsigned(displayRetryDelay));
             return;
+        }
+        if (displayRetryDelay) {
+            displayRetryDelay = 0;
+            state.record("Display recovered");
+            Serial.println("[DISPLAY] full refresh recovered panel");
         }
         refresh.presented(millis());
         ++state.refreshes;

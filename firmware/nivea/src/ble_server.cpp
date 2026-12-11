@@ -75,8 +75,37 @@ ConnectionEvent g_connEvent;
 std::atomic<uint16_t> g_connHandle{0xffff};
 std::atomic<uint32_t> g_lastActivityMs{0};
 std::atomic<bool> g_connLowPower{false};
-std::atomic<bool> g_advertisingLowPower{false};
 std::atomic<bool> g_lowPower{false};
+bool g_advertisingLowPower = false;
+constexpr uint32_t AdvertisingRetryMs = 1000;
+uint32_t g_advertisingCheckedAt = 0;
+
+void maintainAdvertising(uint32_t now) {
+    if (now - g_advertisingCheckedAt < AdvertisingRetryMs || BleServer::connected())
+        return;
+    g_advertisingCheckedAt = now;
+    auto *advertising = NimBLEDevice::getAdvertising();
+    const bool lowPower = g_lowPower.load();
+    const bool active = advertising->isAdvertising();
+    if (active && g_advertisingLowPower == lowPower)
+        return;
+
+    if (active && !advertising->stop()) {
+        Serial.println("[BLE] Advertising stop failed; retrying");
+        return;
+    }
+    // Interval units are 0.625 ms: 500-1000 ms in standby, 100-200 ms active.
+    advertising->setMinInterval(lowPower ? 800 : 160);
+    advertising->setMaxInterval(lowPower ? 1600 : 320);
+    if (BleServer::connected())
+        return;
+    if (advertising->start()) {
+        g_advertisingLowPower = lowPower;
+        Serial.printf("[BLE] Advertising active: mode=%s\n", lowPower ? "standby" : "active");
+    } else {
+        Serial.println("[BLE] Advertising start failed; retrying");
+    }
+}
 
 void queueErrorAckLocked(uint16_t msgId, const char *reason) {
     rapidjson::StringBuffer sb;
@@ -184,7 +213,7 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
         }
     }
 
-    void onDisconnect(NimBLEServer *pServer, ble_gap_conn_desc *desc) override {
+    void onDisconnect(NimBLEServer *, ble_gap_conn_desc *desc) override {
         g_connHandle = 0xffff;
         g_connLowPower = false;
         if (xSemaphoreTake(g_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
@@ -198,12 +227,6 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
             g_connEvent.peerAddr = NimBLEAddress(desc->peer_ota_addr).toString();
             xSemaphoreGive(g_mutex);
         }
-        if (auto *advertising = NimBLEDevice::getAdvertising()) {
-            advertising->setMinInterval(g_lowPower ? 800 : 160);
-            advertising->setMaxInterval(g_lowPower ? 1600 : 320);
-            g_advertisingLowPower = g_lowPower.load();
-        }
-        NimBLEDevice::startAdvertising();
     }
 
     void onMTUChange(uint16_t MTU, ble_gap_conn_desc *desc) override {
@@ -393,7 +416,9 @@ void BleServer::begin(Delivery delivery) {
 
     g_server = NimBLEDevice::createServer();
     g_server->setCallbacks(&g_serverCallbacks);
-    g_server->advertiseOnDisconnect(true);
+    // The application loop also repairs failed starts and updates intervals.
+    // Give it sole ownership of application advertising starts.
+    g_server->advertiseOnDisconnect(false);
 
     NimBLEService *service = g_server->createService(BlePoc::kServiceUuid);
 
@@ -418,15 +443,18 @@ void BleServer::begin(Delivery delivery) {
     NimBLEAdvertising *advertising = NimBLEDevice::getAdvertising();
     advertising->addServiceUUID(BlePoc::kServiceUuid);
     advertising->setScanResponse(true);
-    advertising->start();
+    const uint32_t now = millis();
+    g_advertisingCheckedAt = now - AdvertisingRetryMs;
+    maintainAdvertising(now);
 
-    Serial.printf("[BLE] Advertising started. Name=%s Address=%s Service=%s bonds=%d\n",
+    Serial.printf("[BLE] Service configured. Name=%s Address=%s Service=%s bonds=%d\n",
                   BlePoc::kDeviceName, NimBLEDevice::getAddress().toString().c_str(),
                   BlePoc::kServiceUuid, NimBLEDevice::getNumBonds());
 }
 
 void BleServer::poll() {
-    if (!g_mutex) return;
+    if (!g_mutex || !ready()) return;
+    maintainAdvertising(millis());
     ConnectionEvent connEvt{};
     PendingAck errAck{};
     CompletedMessage completed{};
@@ -462,7 +490,7 @@ void BleServer::poll() {
             Serial.printf("[BLE] Client connected: handle=%u addr=%s mtu=%u\n",
                           connEvt.connHandle, connEvt.peerAddr.c_str(), connEvt.mtu);
         } else {
-            Serial.printf("[BLE] Client disconnected: handle=%u addr=%s (re-advertising)\n",
+            Serial.printf("[BLE] Client disconnected: handle=%u addr=%s\n",
                           connEvt.connHandle, connEvt.peerAddr.c_str());
         }
     }
@@ -518,20 +546,5 @@ void BleServer::setLowPower(bool lowPower) {
                                        lowPower ? 600 : 200);
             g_connLowPower = lowPower;
         }
-        return;
     }
-
-    if (g_advertisingLowPower == lowPower)
-        return;
-    NimBLEAdvertising *advertising = NimBLEDevice::getAdvertising();
-    if (!advertising)
-        return;
-
-    // Advertising interval units are 0.625 ms: 500-1000 ms in standby,
-    // 100-200 ms while the user is active.
-    advertising->stop();
-    advertising->setMinInterval(lowPower ? 800 : 160);
-    advertising->setMaxInterval(lowPower ? 1600 : 320);
-    advertising->start();
-    g_advertisingLowPower = lowPower;
 }
