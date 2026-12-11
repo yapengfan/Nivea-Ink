@@ -25,6 +25,33 @@ static_assert(sizeof(CjkMetric) == 16, "Font report assumes 16-byte metrics");
 const CjkMetric cjkMetrics[] = {
 #include "../assets/cjk-metrics.inc"
 };
+// Only basic Han characters absent from the original atlas. Like the main
+// atlas this stays in flash, including during measurement and line wrapping.
+struct HanMetric {
+    uint32_t offset;
+    uint16_t codepoint;
+    uint8_t w, h;
+    int8_t left, top;
+};
+static_assert(sizeof(HanMetric) == 12, "Unexpected Han metric alignment");
+const HanMetric hanMetrics[] = {
+#include "../assets/han-extra-metrics.inc"
+};
+const uint8_t hanAlpha[] = {
+#include "../assets/han-extra-alpha.inc"
+};
+bool extraHan(uint32_t cp, Glyph &glyph) {
+    if (cp < 0x4e00 || cp > 0x9fff)
+        return false;
+    const auto *end = hanMetrics + sizeof(hanMetrics) / sizeof(*hanMetrics);
+    const auto *m = std::lower_bound(hanMetrics, end, cp, [](const HanMetric &entry, uint32_t key) {
+        return entry.codepoint < key;
+    });
+    if (m == end || m->codepoint != cp)
+        return false;
+    glyph = {hanAlpha + m->offset, m->w, m->h, 24, m->left, m->top, true};
+    return true;
+}
 bool lookup(uint32_t cp, Glyph &glyph) {
     if (cp >= 32 && cp <= 126) {
         const auto &m = metrics[cp - 32];
@@ -36,7 +63,7 @@ bool lookup(uint32_t cp, Glyph &glyph) {
         return entry.codepoint < codepoint;
     });
     if (m == end || m->codepoint != cp)
-        return false;
+        return extraHan(cp, glyph);
     glyph = {cjkAlpha + m->offset, m->w, m->h, m->advance, m->left, m->top};
     return true;
 }

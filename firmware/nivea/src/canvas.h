@@ -21,6 +21,12 @@ struct ImageView {
 struct Glyph {
     const uint8_t *alpha;
     int width, height, advance, left, top;
+    bool packed2; // Omitted by legacy aggregate initializers (4-bit alpha).
+    uint8_t opacity(int x, int y) const {
+        if (packed2)
+            return ((alpha[y * ((width + 3) / 4) + x / 4] >> (2 * (x & 3))) & 3) * 5;
+        return (alpha[y * ((width + 1) / 2) + x / 2] >> (4 * (x & 1))) & 15;
+    }
 };
 struct Typeface {
     int em, ascent;

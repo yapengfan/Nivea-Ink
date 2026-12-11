@@ -345,7 +345,7 @@ void Canvas::text(Box b, Text str, const TextStyle &style, int skipLines) {
                     continue;
                 for (int i = 0; i < w; ++i) {
                     const int sx = i * g.width / w, sy = j * g.height / h;
-                    const uint8_t a = (g.alpha[sy * ((g.width + 1) / 2) + sx / 2] >> (4 * (sx & 1))) & 15;
+                    const uint8_t a = g.opacity(sx, sy);
                     if (!a)
                         continue;
                     const int px = left + i;

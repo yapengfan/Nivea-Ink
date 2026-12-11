@@ -96,6 +96,24 @@ void checkClipping(const NewsItem &longItem) {
 
 int main(int argc, char **argv) {
     assert(argc == 4);
+    unsigned extra = 0;
+    for (uint32_t cp = 0x4e00; cp <= 0x9fff; ++cp) {
+        Glyph glyph;
+        assert(ProductFont.lookup(cp, glyph) && glyph.advance == 24);
+        if (!glyph.packed2)
+            continue;
+        ++extra;
+        bool ink = false;
+        for (int y = 0; y < glyph.height; ++y)
+            for (int x = 0; x < glyph.width; ++x) {
+                const auto alpha = glyph.opacity(x, y);
+                assert(alpha <= 15 && alpha % 5 == 0);
+                ink |= alpha != 0;
+            }
+        assert(ink);
+    }
+    assert(extra == 15950);
+    std::puts("PASS U+4E00..U+9FFF, 15950 nonempty supplementary bitmaps");
     const std::string fixture = load(argv[1]), wire = load(argv[2]), folder = argv[3];
     Doc expected;
     expected.Parse<rapidjson::kParseValidateEncodingFlag>(fixture.data(), fixture.size());
@@ -184,6 +202,9 @@ int main(int argc, char **argv) {
     control.title = u8"简体新闻：北京天气与设备同步";
     control.summary = u8"今日更新，包含数字 25。";
     render(folder, "news-simplified", nav, data);
+    control.title = u8"臺灣鐵路調整週末班次，旅客請留意轉乘資訊";
+    control.summary = u8"颱風過後，鐵路與機場陸續恢復營運。氣象署提醒山區慎防豪雨。";
+    render(folder, "news-han-extra", nav, data);
     data.art = &localArt();
     data.usage.yesterday = 10000;
     data.usage.sevenDays = 80000;
