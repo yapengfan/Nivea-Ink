@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from enum import Enum
 import inspect
 import logging
+import sys
 import threading
 import time
 from typing import Any, Callable
@@ -110,6 +111,34 @@ class ConnectionStatus:
     generation: int = 0
 
 
+async def _windows_connected_peer(name: str, address: str | None):
+    """Return a unique already-connected bonded peer. Never start a new pairing here."""
+    from bleak.backends.device import BLEDevice
+    from winrt.windows.devices.bluetooth import BluetoothConnectionStatus, BluetoothLEDevice
+    from winrt.windows.devices.enumeration import DeviceInformation
+
+    connected = BluetoothConnectionStatus.CONNECTED
+    selector = BluetoothLEDevice.get_device_selector_from_connection_status(connected)
+    candidates = {}
+    for item in await DeviceInformation.find_all_async(selector, []):
+        if item.name != name or not item.pairing.is_paired:
+            continue
+        peer = await BluetoothLEDevice.from_id_async(item.id)
+        if peer is None:
+            continue
+        try:
+            if peer.connection_status != connected or peer.name != name:
+                continue
+            mac = int(peer.bluetooth_address).to_bytes(6, "big").hex(":")
+            if address and mac != address:
+                continue
+            # WinRT Bleak uses a BLEDevice's address without starting another scan.
+            candidates[mac] = BLEDevice(mac.upper(), name, None)
+        finally:
+            peer.close()
+    return next(iter(candidates.values())) if len(candidates) == 1 else None
+
+
 class BleTransport:
     """Thread-safe synchronous facade over a dedicated Bleak asyncio loop."""
 
@@ -148,6 +177,8 @@ class BleTransport:
         # Owned exclusively by self._loop:
         self._client: BleakClient | None = None
         self._last_connected_address: str | None = None
+        self._verified_peer = None
+        self._direct_peer = None
         self._op_lock: asyncio.Lock | None = None
         self._tx_lock: asyncio.Lock | None = None
         self._reconnect_task: asyncio.Task[None] | None = None
@@ -370,6 +401,7 @@ class BleTransport:
         target_addr = self.config.device_address.lower() if self.config.device_address else None
         target_name = self.config.device_name
         saw_service = False
+        self._direct_peer = None
 
         def matches(device, adv_data) -> bool:
             nonlocal saw_service
@@ -387,6 +419,24 @@ class BleTransport:
             return not name and address == self._last_connected_address
 
         device = await BleakScanner.find_device_by_filter(matches, timeout=scan_timeout)
+        # Windows can restore a bonded link before our scanner sees a packet.
+        # The H716 then stops advertising. Still require the GATT service, the
+        # encrypted ACK read and a fresh subscription before publishing anything.
+        if (device is None and not saw_service and sys.platform == "win32"
+                and target_name and self.config.pair and self._pair_supported):
+            address = target_addr or self._last_connected_address
+            known = self._verified_peer
+            if known is not None and known.address.lower() == address:
+                device = known
+            else:
+                try:
+                    device = await asyncio.wait_for(
+                        _windows_connected_peer(target_name, address), timeout=2.0)
+                except Exception as exc:
+                    logger.debug("Connected Windows peer lookup unavailable: %s", exc)
+            if device is not None:
+                self._direct_peer = device
+                logger.info("H716 not advertising; opening known Windows GATT peer")
         if device is None:
             detail = "service seen; no matching device name" if saw_service else "no matching service advertisement"
             raise BleConnectionError(
@@ -429,6 +479,7 @@ class BleTransport:
 
         self._client = client
         self._last_connected_address = device.address.lower() if device.address else None
+        self._verified_peer = device if pairing == "paired" else None
         mtu = int(getattr(client, "mtu_size", 23) or 23)
         self._connection_generation += 1
         return self._update_status(
@@ -487,6 +538,11 @@ class BleTransport:
         client = BleakClient(device, **kwargs)
         try:
             await client.connect()
+            if device is self._direct_peer:
+                service = client.services.get_service(self.config.service_uuid)
+                if service is None or not all(service.get_characteristic(uuid) is not None for uuid in
+                                              (self.config.rx_char_uuid, self.config.ack_char_uuid)):
+                    raise BleConnectionError("Known peer does not provide the H716 GATT service")
             await client.start_notify(self.config.ack_char_uuid, self._on_ack_notification)
             if self.config.pair:
                 await self._await_encrypted_link(client)

@@ -22,7 +22,7 @@ from sources import collect_sources
 import ipaddress
 from protocol.validate import validate, stamp
 ROOT = pathlib.Path(__file__).resolve().parent
-VERSION='0.1.13'
+VERSION='0.1.14'
 TRANSPORTS = ('ble', 'http')
 STOP = threading.Event()
 

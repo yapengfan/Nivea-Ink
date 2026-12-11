@@ -160,6 +160,56 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(status.generation, 2)
         self.assertTrue(PairingClient.instances[-1].pair_requested)
 
+    @patch('ble_transport.transport.sys.platform', 'win32')
+    async def test_reopen_verified_device_without_advertisements(self):
+        device = FakeDevice()
+        tx = _transport()
+        tx._pair_supported = True
+        class DirectClient(PairingClient):
+            services = SimpleNamespace(get_service=lambda uuid: SimpleNamespace(
+                get_characteristic=lambda char: object()) if uuid == SERVICE_UUID else None)
+        with patch('ble_transport.transport.BleakScanner.find_device_by_filter',
+                   AsyncMock(side_effect=[device, None])), \
+             patch('ble_transport.transport.BleakClient', DirectClient), \
+             patch('ble_transport.transport._windows_connected_peer') as lookup:
+            await tx._connect_locked()
+            await tx._disconnect_locked(state=ConnectionState.DISCONNECTED, error=None)
+            status = await tx._connect_locked()
+            self.assertEqual((status.generation, status.pairing), (2, "paired"))
+            self.assertIs(PairingClient.instances[-1].device, device)
+            lookup.assert_not_called()
+
+    @patch('ble_transport.transport.sys.platform', 'win32')
+    async def test_cold_start_connected_peer_requires_correct_service(self):
+        tx = _transport()
+        tx._pair_supported = True
+        class WrongClient(PairingClient):
+            services = SimpleNamespace(get_service=lambda uuid: None)
+        with patch('ble_transport.transport.BleakScanner.find_device_by_filter',
+                   AsyncMock(return_value=None)), \
+             patch('ble_transport.transport._windows_connected_peer',
+                   AsyncMock(return_value=FakeDevice())), \
+             patch('ble_transport.transport.BleakClient', WrongClient):
+            with self.assertRaisesRegex(BleConnectionError, "H716 GATT service"):
+                await tx._connect_locked()
+        self.assertFalse(PairingClient.instances[-1].is_connected)
+        self.assertIsNone(tx._verified_peer)
+        self.assertEqual(tx.connection_status.generation, 0)
+
+    @patch('ble_transport.transport.sys.platform', 'win32')
+    async def test_no_direct_connection_for_conflicting_name_or_unpaired_config(self):
+        async def rejected(matches, **kwargs):
+            self.assertFalse(matches(FakeDevice(), SimpleNamespace(
+                service_uuids=[SERVICE_UUID], local_name='Nivea-Ink-POC')))
+        with patch('ble_transport.transport._windows_connected_peer') as lookup:
+            for tx, scan in [(_transport(), rejected),
+                             (_transport(TransportConfig(pair=False)), AsyncMock(return_value=None))]:
+                tx._pair_supported = True
+                with patch('ble_transport.transport.BleakScanner.find_device_by_filter', scan):
+                    with self.assertRaises(BleConnectionError):
+                        await tx._find_target_device(1)
+            lookup.assert_not_called()
+
     async def test_publisher_connect_joins_in_progress_auto_reconnect(self):
         tx = _transport()
         scan_started = asyncio.Event()
