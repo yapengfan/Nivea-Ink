@@ -195,7 +195,22 @@ void present() {
         state.spiramFree = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
     const auto renderStart = millis();
-    if (batteryOnly) {
+    static RtcReading shownClock{};
+    Box dirty{0, 0, Canvas::Width, Canvas::Height};
+    const bool isolated = visiblePage == pageId && !requestedSources;
+    if (isolated && pageId == Page::Overview && BridgeClient::resetOnlyPending() &&
+        state.refreshSources[index] == uint16_t(RefreshSource::SyncBatch)) {
+        auto canvas = display.canvas();
+        dirty = ResetBox;
+        drawResetUpdate(canvas, state);
+    } else if (isolated && pageId == Page::Today && !BridgeClient::pendingPageChanges(pageId) &&
+               state.refreshSources[index] == uint16_t(RefreshSource::Rtc) &&
+               sameRtcDate(shownClock, state.rtc) && Services::localDate(state.rtc).year) {
+        auto canvas = display.canvas();
+        dirty = ClockBox;
+        drawClockUpdate(canvas, state);
+    } else if (batteryOnly) {
+        if (pageId != Page::Hardware) dirty = {688, 16, 128, 32};
         auto canvas = display.canvas();
         drawBatteryUpdate(canvas, navigation, state);
     } else {
@@ -203,7 +218,7 @@ void present() {
         renderFrame();
     }
     const auto planStart = millis();
-    display.plan(candidatePlan, visiblePage == pageId);
+    display.plan(candidatePlan, visiblePage == pageId, dirty);
     if (candidatePlan.mode != LocalRefresh::Mode::Unchanged)
         Power::noteWork(millis());
     const auto background = BridgeClient::pendingPageChanges(pageId) ? uint16_t(RefreshSource::SyncBatch) : 0;
@@ -285,6 +300,7 @@ void present() {
 #if defined(ARDUINO_ARCH_ESP32)
     shownBattery = state.battery;
 #endif
+    if (pageId == Page::Today) shownClock = state.rtc;
     visiblePage = pageId;
     visibleRevision = version;
     requestedSources = 0;

@@ -7,7 +7,14 @@ class PageChanges {
     static constexpr uint32_t QuietMs = 850;
     static constexpr uint32_t MaxWaitMs = 5000;
 
+    void touchReset(uint32_t now) {
+        const bool isolated = !pending(Page::Overview) || resetOnly_;
+        touch(Page::Overview, now);
+        resetOnly_ = isolated;
+    }
+    bool resetOnly() const { return resetOnly_ && pending(Page::Overview); }
     void touch(Page page, uint32_t now) {
+        if (page == Page::Overview) resetOnly_ = false;
         const auto flag = bit(page);
         // A released page already owes a presentation of its latest model.
         if (ready & flag)
@@ -49,6 +56,7 @@ class PageChanges {
 
   private:
     static uint32_t bit(Page page) { return 1u << int(page); }
+    bool resetOnly_ = false;
     uint32_t waiting = 0, ready = 0, first = 0, latest = 0;
 };
 } // namespace Sync

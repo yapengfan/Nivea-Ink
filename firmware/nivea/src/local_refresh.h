@@ -53,25 +53,27 @@ inline bool addRegion(Plan &plan, Box box) {
 }
 
 inline void compare(Plan &plan, const uint8_t *shown, const uint8_t *target,
-                    bool partialAllowed, int remainingArea) {
+                    bool partialAllowed, int remainingArea,
+                    Box dirty = {0, 0, Canvas::Width, Canvas::Height}) {
     plan.mode = Mode::Full;
     plan.count = 0;
     plan.area = 0;
     if (!shown)
         return;
-    if (memcmp(shown, target, Canvas::FrameBytes) == 0) {
-        plan.mode = Mode::Unchanged;
-        return;
-    }
-    if (!partialAllowed)
-        return;
+    // Only the presenter may narrow this bound, for isolated redraws.
+    const int first = dirty.x / 2, last = (dirty.x + dirty.w + 1) / 2;
+    const int bottom = dirty.y + dirty.h;
     constexpr int columns = Canvas::Width / TileWidth;
-    for (int top = 0; top < Canvas::Height; top += TileHeight) {
+    for (int top = dirty.y / TileHeight * TileHeight; top < bottom; top += TileHeight) {
         uint64_t tiles = 0;
         const int rows = std::min(TileHeight, Canvas::Height - top);
-        for (int y = top; y < top + rows; ++y) {
+        for (int y = std::max(top, dirty.y); y < std::min(bottom, top + rows); ++y) {
             const size_t start = size_t(y) * (Canvas::Width / 2);
-            for (int i = 0; i < Canvas::Width / 2; ++i) {
+            if (!memcmp(shown + start + first, target + start + first, last - first))
+                continue;
+            if (!partialAllowed)
+                return;
+            for (int i = first; i < last; ++i) {
                 const auto before = shown[start + i], after = target[start + i];
                 const auto delta = before ^ after;
                 if (!delta)
@@ -100,7 +102,8 @@ inline void compare(Plan &plan, const uint8_t *shown, const uint8_t *target,
     }
     for (unsigned i = 0; i < plan.count; ++i)
         plan.area += plan.regions[i].w * plan.regions[i].h;
-    if (plan.count && plan.area <= remainingArea && plan.area <= MaxPartialPixels)
+    if (!plan.count) plan.mode = Mode::Unchanged;
+    else if (plan.area <= remainingArea && plan.area <= MaxPartialPixels)
         plan.mode = Mode::Partial;
 }
 } // namespace LocalRefresh

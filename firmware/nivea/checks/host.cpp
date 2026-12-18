@@ -47,6 +47,7 @@ void flushPageChanges(ProductData &ui, uint32_t now) {
         if (dirty & (1u << i))
             ui.changed(Page(i), RefreshSource::SyncBatch);
 }
+bool resetOnlyPending() { return background.resetOnly(); }
 bool pendingPageChanges(Page page) { return background.pending(page); }
 void pagePresented(Page page) { background.presented(page); }
 }
@@ -438,6 +439,42 @@ void pages(const char *folder) {
         drawPage(c, n, d);
         assert(rotated == mem);
     }
+    Sync::PageChanges batch;
+    batch.touchReset(0);
+    assert(batch.resetOnly() && batch.release(850));
+    batch.touch(Sync::ComputerMusic, 851);
+    assert(!batch.resetOnly());
+    batch.presented(Page::Overview);
+    for (auto page : {Page::Overview, Page::Today}) {
+        n.open(page);
+        d.rtc.valid = true;
+        d.rtc.year = 2026;
+        d.rtc.month = 12;
+        d.rtc.day = 2;
+        d.rtc.hour = 9;
+        std::fill(mem.begin(), mem.end(), 255);
+        drawPage(c, n, d);
+        for (int minute : {48, 47, 46, 1, 0}) {
+            auto overlay = mem;
+            Canvas patch(overlay.data());
+            d.nextReset = {900, minute, false};
+            d.rtc.minute = minute;
+            if (page == Page::Overview) drawResetUpdate(patch, d);
+            else drawClockUpdate(patch, d);
+            auto before = mem;
+            std::fill(mem.begin(), mem.end(), 255);
+            drawPage(c, n, d);
+            assert(mem == overlay);
+            LocalRefresh::Plan bounded, full;
+            LocalRefresh::compare(bounded, before.data(), mem.data(), true, 51840,
+                                  page == Page::Overview ? ResetBox : ClockBox);
+            LocalRefresh::compare(full, before.data(), mem.data(), true, 51840);
+            assert(full.mode == bounded.mode && full.area == bounded.area && full.count == bounded.count);
+        }
+    }
+    d.rtc = {};
+    d.nextReset = {};
+    std::puts("PASS isolated clock/reset pixels, bounded plans and mixed batch promotion");
     std::vector<uint32_t> hashes;
     for (int i = 0; i < int(Page::Count); ++i) {
         std::fill(mem.begin(), mem.end(), 255);

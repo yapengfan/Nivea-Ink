@@ -20,7 +20,7 @@ public:
         bool started = false;
     };
     bool refresh(RefreshTiming *timing = nullptr);
-    void plan(LocalRefresh::Plan &result, bool samePage) const;
+    void plan(LocalRefresh::Plan &result, bool samePage, Box dirty = {0, 0, Width, Height}) const;
     bool refreshPartial(const LocalRefresh::Plan &plan, RefreshTiming &timing);
     bool partialAvailable() const { return shadow_ != nullptr; }
     const uint8_t *pixels() const { return frame_; }

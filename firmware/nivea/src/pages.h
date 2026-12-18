@@ -136,6 +136,10 @@ struct ProductData {
     }
     void record(const char *message);
 };
+constexpr Box ResetBox{662, 413, 266, 73};
+constexpr Box ClockBox{32, 157, 268, 69};
+void drawResetUpdate(Canvas &, const ProductData &);
+void drawClockUpdate(Canvas &, const ProductData &);
 void drawBatteryUpdate(Canvas &, const Navigation &, const ProductData &);
 void drawOverviewPortrait(Canvas &, const ProductData &);
 void drawBatteryHeader(Canvas &, Battery::Reading);

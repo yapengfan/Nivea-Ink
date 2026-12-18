@@ -71,11 +71,11 @@ void Display::clearFrame()
     memset(frame_, White, FrameBytes);
 }
 
-void Display::plan(LocalRefresh::Plan &result, bool samePage) const
+void Display::plan(LocalRefresh::Plan &result, bool samePage, Box dirty) const
 {
     LocalRefresh::compare(result, shadowValid_ ? shadow_ : nullptr, frame_,
                           samePage && partials_ < LocalRefresh::MaxPartials,
-                          LocalRefresh::MaxAccumulatedPixels - partialArea_);
+                          LocalRefresh::MaxAccumulatedPixels - partialArea_, dirty);
 }
 
 void Display::commit()
@@ -126,7 +126,15 @@ bool Display::refreshPartial(const LocalRefresh::Plan &plan, RefreshTiming &timi
         return false;
     ++partials_;
     partialArea_ += plan.area;
-    commit();
+    // Only successful, tile-aligned drives advance the committed shadow.
+    for (unsigned i = 0; i < plan.count; ++i) {
+        const auto r = plan.regions[i];
+        for (int y = r.y; y < r.y + r.h; ++y) {
+            const auto offset = (y * Width + r.x) / 2;
+            memcpy(shadow_ + offset, frame_ + offset, r.w / 2);
+        }
+    }
+    shadowValid_ = true;
     return true;
 }
 

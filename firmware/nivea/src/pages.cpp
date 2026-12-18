@@ -369,8 +369,7 @@ void overview(Canvas &c, const ProductData &d) {
     chart(c, {usageX, 298, 323, 91}, u);
     drawOverviewPortrait(c, d);
     c.fill({32, 403, 896, 1}, 10);
-    resetPanel(c, {662, 413, 266, 73}, d.nextReset);
-    LocalRefresh::monochrome(c, {800, 435, 128, 32});
+    drawResetUpdate(c, d);
     LocalRefresh::monochrome(c, {96, 341, 144, 20});
     overviewCaption(c, {32, 413, 342, 21}, u8"最新 Codex 消息");
     value(c, {32, 436, 342, 34},
@@ -634,12 +633,9 @@ void today(Canvas &c, const Navigation &n, const ProductData &d) {
         constexpr const char *weekdays[] = {u8"星期一 / MONDAY", u8"星期二 / TUESDAY",
             u8"星期三 / WEDNESDAY", u8"星期四 / THURSDAY", u8"星期五 / FRIDAY",
             u8"星期六 / SATURDAY", u8"星期日 / SUNDAY"};
-        char time[16], date[16];
-        clockText(d.rtc, time, sizeof time);
+        char date[16];
         std::snprintf(date, sizeof date, "%04d.%02d.%02d", localDate.year, localDate.month, localDate.day);
-        constexpr Box clockBox{32, 157, 268, 69};
-        todayNumber(c, clockBox, time);
-        LocalRefresh::monochrome(c, clockBox);
+        drawClockUpdate(c, d);
         uiNumber(c, {32, 229, 268, 25}, date, 19);
         overviewCaption(c, {32, 255, 268, 22}, weekdays[int(Gregorian::weekday(localDate))]);
     } else {
@@ -976,6 +972,20 @@ void ProductData::record(const char *message) {
     log[logCount++] = message;
 changed(Page::Maintenance, RefreshSource::Maintenance);
 }
+void drawResetUpdate(Canvas &c, const ProductData &d) {
+    c.fill(ResetBox, 15);
+    resetPanel(c, ResetBox, d.nextReset);
+    LocalRefresh::monochrome(c, {800, 435, 128, 32});
+}
+
+void drawClockUpdate(Canvas &c, const ProductData &d) {
+    char time[16];
+    clockText(d.rtc, time, sizeof time);
+    c.fill(ClockBox, 15);
+    todayNumber(c, ClockBox, time);
+    LocalRefresh::monochrome(c, ClockBox);
+}
+
 void drawOverviewPortrait(Canvas &c, const ProductData &d) {
     c.fill({662, 88, 253, 293}, 15);
     artPanel(c, {662, 88, 253, 293},

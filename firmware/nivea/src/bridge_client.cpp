@@ -815,7 +815,7 @@ void poll(ProductData &ui, uint32_t now) {
             changes.touch(Quota, now);
     } else if (stamp != lastResetClock) {
         if (view.updateReset(ui, receiver, stamp, false))
-            changes.touch(Quota, now);
+            changes.touchReset(now);
         const auto previousNext = ui.nextAgendaAt;
         view.updateUpcoming(ui, receiver, stamp);
         if (previousNext != ui.nextAgendaAt)
@@ -843,6 +843,7 @@ void flushPageChanges(ProductData &ui, uint32_t now) {
             ui.changed(Page(i), RefreshSource::SyncBatch);
 }
 
+bool resetOnlyPending() { return changes.resetOnly(); }
 bool pendingPageChanges(Page page) { return changes.pending(page); }
 void pagePresented(Page page) { changes.presented(page); }
 } // namespace BridgeClient
