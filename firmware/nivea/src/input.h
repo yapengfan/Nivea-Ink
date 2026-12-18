@@ -1,10 +1,11 @@
 #pragma once
 
 #include <stdint.h>
+#include "navigation.h"
 
 class TwoWire;
 
-enum class InputKind { UserPressed, Shutdown, TouchSample };
+enum class InputKind { UserPressed, Shutdown, TouchSample, CapturedGesture };
 
 struct TouchPoint {
     int16_t x;
@@ -16,6 +17,7 @@ struct InputEvent {
     InputKind kind = InputKind::TouchSample;
     uint8_t count = 0;
     TouchPoint points[MaxPoints] = {};
+    Gesture completed{};
 };
 
 namespace Input {
@@ -24,4 +26,6 @@ bool poll(InputEvent &event);
 uint32_t nextWaitMs(uint32_t now);
 void setLowPower(bool enabled);
 void prepareDeepSleep();
+bool beginCapture(const GestureReader &reader);
+void endCapture(GestureReader &reader, bool sameView, bool safeTap);
 }

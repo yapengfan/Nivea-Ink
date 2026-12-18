@@ -142,7 +142,8 @@ void input(const InputEvent &event, uint32_t now) {
         return;
     }
     const auto &pt = event.points[0];
-    Gesture gesture = gestures.sample(event.count, pt.x, pt.y, now);
+    Gesture gesture = event.kind == InputKind::CapturedGesture
+                          ? event.completed : gestures.sample(event.count, pt.x, pt.y, now);
     if (navigation.page == Page::Focus && gesture.kind == GestureKind::Tap) {
         if (focusPresented && presentedFocus.sameControls(state.focus)) {
             const auto command = focusAction(gesture, presentedFocus);
@@ -279,8 +280,26 @@ void present() {
         Serial.printf("[PAGE] %s / begin attempt=%u sources=0x%x mode=%s regions=%u area=%d\n",
                       page, attempt, sources, partial ? "partial_mono" : "full",
                       partial ? candidatePlan.count : 0, partial ? candidatePlan.area : 0);
+#if defined(ARDUINO_ARCH_ESP32)
+        // Do not defer an already complete message behind the blocking waveform.
+        BleServer::pollBeforeWave();
+        const bool capturing = clockReady && state.refreshes && Input::beginCapture(gestures);
+#endif
         const bool ok = clockReady && (partial ? display.refreshPartial(candidatePlan, timing)
                                                : display.refresh(&timing));
+#if defined(ARDUINO_ARCH_ESP32)
+        if (capturing) {
+            const bool stable = visiblePage == pageId && (isolated || batteryOnly);
+            // Controls must have the same meaning on the previous and new
+            // frame. Changing feed/repository rows may take swipes, not taps.
+            const auto &cal = navigation.calendar;
+            const bool safeTap = batteryOnly ||
+                (pageId == Page::Focus && focusPresented && presentedFocus.sameControls(state.focus)) ||
+                (pageId == Page::Calendar && cal.presented.year == cal.month.year &&
+                 cal.presented.month == cal.month.month) || pageId == Page::Maintenance;
+            Input::endCapture(gestures, ok && stable, safeTap);
+        }
+#endif
         Power::update(millis()); // Release the temporary boost on success or failure.
         lastPanelOff = millis();
         if (!ok) {

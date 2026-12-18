@@ -6,6 +6,7 @@ namespace BleServer {
 using Delivery = bool (*)(Sync::BlePacket &);
 void begin(Delivery);
 void poll();
+void pollBeforeWave();
 uint32_t nextWaitMs(uint32_t now);
 void stopForSleep();
 bool connected();

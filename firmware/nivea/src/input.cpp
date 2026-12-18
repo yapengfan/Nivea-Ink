@@ -5,6 +5,9 @@
 #include "power_button.h"
 #include "touch_power.h"
 #include "loop_wake.h"
+#include "input_capture.h"
+#include <freertos/semphr.h>
+#include <esp_system.h>
 #include <driver/rtc_io.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -53,9 +56,9 @@ std::atomic<bool> overflow{false};
 
 // Keep this IRAM routine local. A weak inline copy can put the Xtensa
 // literal pool beyond L32R range at link time.
-void IRAM_ATTR wakeLoopFromISR() {
+void IRAM_ATTR wakeFromISR(TaskHandle_t target) {
     BaseType_t wake = pdFALSE;
-    if (LoopWake::owner) vTaskNotifyGiveFromISR(LoopWake::owner, &wake);
+    if (target) vTaskNotifyGiveFromISR(target, &wake);
     if (wake) portYIELD_FROM_ISR();
 }
 
@@ -63,7 +66,7 @@ void IRAM_ATTR buttonEdge() {
     Edge event{millis(), digitalRead(BUTTON_1) == LOW};
     if (!xQueueSendFromISR(edges, &event, nullptr))
         overflow.store(true, std::memory_order_relaxed);
-    wakeLoopFromISR();
+    wakeFromISR(LoopWake::owner);
 }
 
 // Replay both edges of a press even if an EPD waveform blocked the application.
@@ -87,14 +90,49 @@ uint32_t previousPoll = 0;
 uint32_t pollIntervalMs = PollIntervalMs;
 std::atomic<bool> touchPending{false};
 
+TouchCapture captured;
+TaskHandle_t sampler = nullptr;
+std::atomic<TaskHandle_t> receiver{nullptr};
+StaticSemaphore_t tokenStorage;
+SemaphoreHandle_t token;
+constexpr uint32_t StuckSampler = 0x544f5543;
+RTC_NOINIT_ATTR uint32_t inhibitCapture;
+bool samplerDisabled = false;
+
 void IRAM_ATTR touchInterrupt() {
     touchPending.store(true, std::memory_order_relaxed);
-    wakeLoopFromISR();
+    auto target = receiver.load(std::memory_order_acquire);
+    wakeFromISR(target ? target : LoopWake::owner);
+}
+
+bool sampleTouch(InputEvent &event, uint32_t now);
+void collectTouch(void *) {
+    TickType_t wait = portMAX_DELAY;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, wait);
+        wait = portMAX_DELAY;
+        if (!receiver.load() || !xSemaphoreTake(token, 0)) continue;
+        // The loop task cannot resume Wire/RTC operations until it gets the
+        // token back. Never touch the display, storage or page model here.
+        if (receiver.load()) {
+            InputEvent event;
+            const auto now = millis();
+            if (sampleTouch(event, now)) {
+                const auto &p = event.points[0];
+                captured.sample(event.count, p.x, p.y, now);
+            }
+            if (wasTouched) wait = pdMS_TO_TICKS(PollIntervalMs);
+        }
+        xSemaphoreGive(token);
+    }
 }
 }
 
 bool Input::begin(TwoWire &wire, bool busReady, int width, int height)
 {
+    if (esp_reset_reason() == ESP_RST_POWERON) inhibitCapture = 0;
+    samplerDisabled = inhibitCapture == StuckSampler;
+    if (samplerDisabled) Serial.println("[INPUT] Capture disabled after I2C timeout");
     rtc_gpio_deinit(gpio_num_t(BUTTON_1));
     pinMode(BUTTON_1, INPUT_PULLUP);
     edges = xQueueCreateStatic(16, sizeof(Edge), edgeStorage, &edgeQueue);
@@ -133,12 +171,22 @@ bool Input::poll(InputEvent &event)
 {
     const auto action = pollButton();
     if (action != PowerButton::None) {
+        captured = TouchCapture{};
         event = InputEvent{};
         event.kind = action == PowerButton::Shutdown ? InputKind::Shutdown : InputKind::UserPressed;
         return true;
     }
 
     const uint32_t now = millis();
+    if (captured.take(now, event.completed)) {
+        event.kind = InputKind::CapturedGesture;
+        return true;
+    }
+    return sampleTouch(event, now);
+}
+
+namespace {
+bool sampleTouch(InputEvent &event, uint32_t now) {
     const bool signaled = touchPending.exchange(false, std::memory_order_relaxed);
     if (!touchReady || (!signaled && now - previousPoll < (wasTouched ? PollIntervalMs : pollIntervalMs))) {
         return false;
@@ -164,8 +212,44 @@ bool Input::poll(InputEvent &event)
     }
     return true;
 }
+}
+
+bool Input::beginCapture(const GestureReader &reader) {
+    if (!touchReady || samplerDisabled) return false;
+    if (!sampler) {
+        // Allocate once, after the first frame has reserved both EPD stacks.
+        // Core 0 avoids preempting the synchronous clear on the loop core.
+        token = xSemaphoreCreateBinaryStatic(&tokenStorage);
+        if (!token || xTaskCreatePinnedToCore(collectTouch, "gt911-epd", 4096,
+                                              nullptr, 2, &sampler, 0) != pdPASS) {
+            samplerDisabled = true;
+            Serial.println("[INPUT] Using foreground touch only");
+            return false;
+        }
+    }
+    captured.begin(reader);
+    xSemaphoreGive(token);
+    receiver.store(sampler);
+    // Cover IRQ before handoff and an already active drag.
+    xTaskNotifyGive(sampler);
+    return true;
+}
+
+void Input::endCapture(GestureReader &reader, bool sameView, bool safeTap) {
+    receiver.store(nullptr);
+    // A read takes a handful of Wire transactions (50 ms default timeout).
+    // Do not reuse the shared bus if an unresponsive worker still owns it.
+    if (xSemaphoreTake(token, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        inhibitCapture = StuckSampler;
+        esp_restart();
+    }
+    const bool keyIdle = !overflow.load() && !uxQueueMessagesWaiting(edges) &&
+                         digitalRead(BUTTON_1) != LOW;
+    captured.finish(reader, sameView && keyIdle, safeTap);
+}
+
 uint32_t Input::nextWaitMs(uint32_t now) {
-    if (overflow.load() || uxQueueMessagesWaiting(edges) || touchPending.load()) return 0;
+    if (captured.pending() || overflow.load() || uxQueueMessagesWaiting(edges) || touchPending.load()) return 0;
     const uint32_t fallback = touchReady
         ? Deadline::after(now, previousPoll, wasTouched ? PollIntervalMs : pollIntervalMs)
         : UINT32_MAX;

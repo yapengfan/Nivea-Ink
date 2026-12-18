@@ -56,6 +56,7 @@ struct CompletedMessage {
     uint16_t msgId = 0;
     uint16_t chunkTotal = 0;
     uint32_t expectedCrc32 = 0;
+    uint32_t completedAt = 0;
     Sync::Body payload;
     size_t length = 0;
 };
@@ -77,6 +78,8 @@ struct ConnectionEvent {
 ReassemblyState g_rx;
 CompletedMessage g_completed;
 PendingAck g_pendingAck;
+// Only a hint. Ownership, ordering, CRC and admission stay inside poll().
+std::atomic<bool> g_deliveryPending{false};
 ConnectionEvent g_connEvent;
 std::atomic<uint16_t> g_connHandle{0xffff};
 std::atomic<uint32_t> g_lastActivityMs{0};
@@ -159,6 +162,7 @@ void queueErrorAckLocked(uint16_t msgId, const char *reason) {
     w.EndObject();
     g_pendingAck.json = sb.GetString();
     g_pendingAck.ready = true;
+    g_deliveryPending = true;
     LoopWake::notify();
 }
 
@@ -202,14 +206,17 @@ std::string buildErrAck(uint16_t msgId, const char *reason) {
     return std::string(sb.GetString());
 }
 
-void sendAckNotification(const std::string &payload) {
+void sendAckNotification(const std::string &payload, const uint32_t *completedAt = nullptr) {
     if (!g_ackChar) {
         return;
     }
     g_ackChar->setValue(reinterpret_cast<const uint8_t *>(payload.data()), payload.size());
     g_ackChar->notify();
-    Serial.printf("[BLE] ACK sent (%u bytes): %s\n", static_cast<unsigned>(payload.size()),
-                  payload.c_str());
+    if (completedAt)
+        Serial.printf("[BLE] ACK submitted rx_to_notify_ms=%u bytes=%u\n",
+                      unsigned(millis() - *completedAt), unsigned(payload.size()));
+    else
+        Serial.printf("[BLE] error ACK submitted bytes=%u\n", unsigned(payload.size()));
 }
 
 // NimBLE's templated setValue(const T&) uses sizeof(T) for char arrays, so a
@@ -389,7 +396,9 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
                 g_completed.length = g_rx.used;
                 g_rx.buffer.get()[g_rx.used] = 0;
                 g_completed.payload.swap(g_rx.buffer);
+                g_completed.completedAt = millis();
                 g_completed.ready = true;
+                g_deliveryPending = true;
                 g_rx.reset();
             }
         }
@@ -429,7 +438,7 @@ void processMessage(CompletedMessage &msg) {
         // still means delivered to the existing queue, not merely CRC-valid.
         const auto ack = buildOkAck(msg.msgId, msg.length, actualCrc, msg.chunkTotal, d["type"].GetString());
         if (g_delivery && g_delivery(packet))
-            sendAckNotification(ack);
+            sendAckNotification(ack, &msg.completedAt);
         else
             sendAckNotification(buildErrAck(msg.msgId, "receiver_busy_or_invalid"));
     } catch (const std::bad_alloc &) {
@@ -505,6 +514,12 @@ uint32_t BleServer::nextWaitMs(uint32_t now) {
         ? Deadline::after(now, g_advertisingCheckedAt, AdvertisingRetryMs) : UINT32_MAX;
 }
 
+void BleServer::pollBeforeWave() {
+    // A final chunk may have arrived while drawing/planning. One extra
+    // opportunity to ACK *admitted* data, never a drain loop or early ACK.
+    if (g_deliveryPending.load()) poll();
+}
+
 void BleServer::poll() {
     if (!g_mutex || !ready()) return;
     maintainAdvertising(millis());
@@ -514,6 +529,7 @@ void BleServer::poll() {
     int dropHandle = -1;
 
     if (xSemaphoreTake(g_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+        g_deliveryPending = false;
         if (g_connEvent.changed) {
             connEvt = g_connEvent;
             g_connEvent.changed = false;
@@ -530,6 +546,7 @@ void BleServer::poll() {
         if (g_completed.ready) {
             completed.ready = true;
             completed.length = g_completed.length;
+            completed.completedAt = g_completed.completedAt;
             completed.msgId = g_completed.msgId;
             completed.chunkTotal = g_completed.chunkTotal;
             completed.expectedCrc32 = g_completed.expectedCrc32;
