@@ -175,16 +175,16 @@ void present() {
     // On diagnostics pages a fresh heap sample or refresh counter would turn
     // an isolated battery change into a gray full-frame refresh. The application
     // owns the last successful framebuffer until the next render.
-    const bool headerOnly = (pageId == Page::Device || pageId == Page::Maintenance) &&
+    const bool batteryOnly =
         requestedSources == uint16_t(RefreshSource::Battery) && !state.refreshSources[index] &&
         visiblePage == pageId && visibleRevision == version && !BridgeClient::pendingPageChanges(pageId);
-    if (!headerOnly && navigation.page == Page::Device) {
+    if (!batteryOnly && navigation.page == Page::Device) {
         // Sample before display work boosts the CPU. Do not request an extra
         // refresh merely because power mode changes: refreshing itself wakes it.
         state.powerMode = Power::modeLabel();
         state.cpuMHz = getCpuFrequencyMhz();
     }
-    if (!headerOnly && (navigation.page == Page::Device || navigation.page == Page::Maintenance)) {
+    if (!batteryOnly && (navigation.page == Page::Device || navigation.page == Page::Maintenance)) {
         BridgeClient::sampleDiagnostics(state);
         state.memorySampled = true;
         state.internalMin = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -195,9 +195,9 @@ void present() {
         state.spiramFree = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
     const auto renderStart = millis();
-    if (headerOnly) {
+    if (batteryOnly) {
         auto canvas = display.canvas();
-        drawBatteryHeader(canvas, state.battery);
+        drawBatteryUpdate(canvas, navigation, state);
     } else {
         reconcileDetails(navigation, state);
         renderFrame();
@@ -218,13 +218,14 @@ void present() {
         state.refreshes && overviewUpdate &&
         state.art && state.art->alternates && state.art->alternateCount) {
         state.portraitIndex = state.portraitIndex < state.art->alternateCount ? state.portraitIndex + 1 : 0;
-        renderFrame();
+        auto canvas = display.canvas();
+        drawOverviewPortrait(canvas, state);
     }
     const char *page = Routes[index].name;
 #if defined(ARDUINO_ARCH_ESP32)
     const auto end = millis();
     Serial.printf("[PERF] page=%s battery=%u render_ms=%u plan_ms=%u portrait_ms=%u heap=%u psram=%u\n",
-                  page, unsigned(headerOnly), unsigned(planStart - renderStart), unsigned(overlayStart - planStart),
+                  page, unsigned(batteryOnly), unsigned(planStart - renderStart), unsigned(overlayStart - planStart),
                   unsigned(end - overlayStart), unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
                   unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
 #endif

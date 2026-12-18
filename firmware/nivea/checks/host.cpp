@@ -426,6 +426,18 @@ void pages(const char *folder) {
     const ImageView invalid{};
     const ArtResources fallback{d.art->idle, &invalid, 1};
     assert(fallback.portraitAt(1) == d.art->idle);
+    n.open(Page::Overview);
+    std::fill(mem.begin(), mem.end(), 255);
+    drawPage(c, n, d);
+    for (int k = 1; k <= 4; ++k) {
+        auto rotated = mem;
+        Canvas patch(rotated.data());
+        d.portraitIndex = k % 4;
+        drawOverviewPortrait(patch, d);
+        std::fill(mem.begin(), mem.end(), 255);
+        drawPage(c, n, d);
+        assert(rotated == mem);
+    }
     std::vector<uint32_t> hashes;
     for (int i = 0; i < int(Page::Count); ++i) {
         std::fill(mem.begin(), mem.end(), 255);
@@ -440,7 +452,7 @@ void pages(const char *folder) {
             drawPage(c, n, d);
             auto overlay = before;
             Canvas overlayCanvas(overlay.data());
-            drawBatteryHeader(overlayCanvas, reading);
+            drawBatteryUpdate(overlayCanvas, n, d);
             assert(overlay == mem);
             LocalRefresh::Plan plan;
             LocalRefresh::compare(plan, before.data(), mem.data(), true, LocalRefresh::MaxPartialPixels);
@@ -467,6 +479,10 @@ void pages(const char *folder) {
     d.battery = Battery::estimate(3450);
     std::fill(mem.begin(), mem.end(), 255);
     drawPage(c, n, d);
+    auto patched = low;
+    Canvas patchCanvas(patched.data());
+    drawBatteryUpdate(patchCanvas, n, d);
+    assert(patched == mem);
     LocalRefresh::Plan batteryPlan;
     LocalRefresh::compare(batteryPlan, low.data(), mem.data(), true, LocalRefresh::MaxPartialPixels);
     assert(batteryPlan.mode == LocalRefresh::Mode::Partial);

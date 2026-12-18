@@ -136,6 +136,8 @@ struct ProductData {
     }
     void record(const char *message);
 };
+void drawBatteryUpdate(Canvas &, const Navigation &, const ProductData &);
+void drawOverviewPortrait(Canvas &, const ProductData &);
 void drawBatteryHeader(Canvas &, Battery::Reading);
 void drawPage(Canvas &canvas, const Navigation &nav, const ProductData &data);
 void reconcileDetails(Navigation &, const ProductData &);

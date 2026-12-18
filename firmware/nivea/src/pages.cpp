@@ -367,8 +367,7 @@ void overview(Canvas &c, const ProductData &d) {
     overviewMetric(c, usageX, 235, u8"近 7 日", u.sevenDays);
     overviewMetric(c, usageRight, 235, u8"累计用量", u.lifetime);
     chart(c, {usageX, 298, 323, 91}, u);
-    artPanel(c, {662, 88, 253, 293},
-             d.art ? d.art->portraitAt(d.portraitIndex) : nullptr);
+    drawOverviewPortrait(c, d);
     c.fill({32, 403, 896, 1}, 10);
     resetPanel(c, {662, 413, 266, 73}, d.nextReset);
     LocalRefresh::monochrome(c, {800, 435, 128, 32});
@@ -744,7 +743,7 @@ void batteryHeader(Canvas &c, Battery::Reading b) {
 }
 
 constexpr int SystemHardwareFields = 14;
-void systemPage(Canvas &c, const Navigation &n, const ProductData &d) {
+void systemPage(Canvas &c, const Navigation &n, const ProductData &d, bool batteryOnly = false) {
     char buffer[128];
     switch (n.page) {
     case Page::Device:
@@ -786,7 +785,14 @@ void systemPage(Canvas &c, const Navigation &n, const ProductData &d) {
         static_assert(sizeof(fields) / sizeof(*fields) == SystemHardwareFields, "Hardware field count");
         static_assert(sizeof(values) / sizeof(*values) == SystemHardwareFields, "Hardware value count");
         for (int i = n.scroll; i < std::min(SystemHardwareFields, n.scroll + HardwareRows); ++i) {
-            row(c, i, fields[i], values[i], n.scroll);
+            if (batteryOnly) {
+                if (i != 11 && i != 13) continue;
+                const auto box = span(3, 5, Top + (i - n.scroll) * Row + 9, 34);
+                c.fill(box, 15);
+                value(c, box, values[i], 22, true, Align::Right);
+            } else {
+                row(c, i, fields[i], values[i], n.scroll);
+            }
             if (i == 11 || i == 13)
                 LocalRefresh::monochrome(c, span(3, 5, Top + (i - n.scroll) * Row + 9, 34));
         }
@@ -970,6 +976,17 @@ void ProductData::record(const char *message) {
     log[logCount++] = message;
 changed(Page::Maintenance, RefreshSource::Maintenance);
 }
+void drawOverviewPortrait(Canvas &c, const ProductData &d) {
+    c.fill({662, 88, 253, 293}, 15);
+    artPanel(c, {662, 88, 253, 293},
+             d.art ? d.art->portraitAt(d.portraitIndex) : nullptr);
+}
+
+void drawBatteryUpdate(Canvas &c, const Navigation &n, const ProductData &d) {
+    drawBatteryHeader(c, d.battery);
+    if (n.page == Page::Hardware) systemPage(c, n, d, true);
+}
+
 void drawBatteryHeader(Canvas &c, Battery::Reading reading) {
     c.fill({688, 16, 128, 32}, 15);
     batteryHeader(c, reading);
