@@ -11,7 +11,7 @@ if sys.platform == 'win32':
         raise SystemExit('Windows TLS initialization failed. Run setup.bat from this Bridge release.') from None
 
 import argparse, datetime as dt, hashlib, hmac, json, logging, math, os, pathlib, queue, secrets, shutil, subprocess, threading, time
-import getpass, warnings
+import contextlib, getpass, warnings
 import github_source
 import news_source
 import calendar_range
@@ -32,6 +32,8 @@ DEMO_TYPES=TYPES
 TYPES+=('music.phone','weather.current','calendar.today','github.repositories')
 TTL={'github.repositories':1800,'music.phone':60,'weather.current':3600,'calendar.today':1800,'codex.quota':600,'codex.usage':1800,'codex.feed':900,'music.current':60}
 SESSION_FILE_LIMIT = 200
+SESSION_CACHE_ROWS = 32768
+SESSION_CACHE_SECONDS = 1800
 SESSION_TAIL_BYTES = 2 * 1024 * 1024
 LOCAL_USAGE_SCOPE = 'local_recent_observed_sessions'
 def now(): return dt.datetime.now(UTC)
@@ -122,74 +124,146 @@ def local_token_deltas(events, session_starts, zone, scanned_at):
     return daily, today_tokens if today_tokens > 0 and token_int(today_tokens) else None
 
 
-def scan_local(root, zone):
-    # Recent file tails for quota/feed; local usage is a bounded diagnostic, not an account total.
-    candidates=[]
-    unreadable = 0
-    for path in root.rglob('*.jsonl'):
-        try: candidates.append((path.stat().st_mtime,path))
-        except OSError: unreadable += 1
-    candidates.sort(reverse=True)
-    selected=candidates[:SESSION_FILE_LIMIT]; best=None; messages={}; counts={}; events={}; files=0; errors=unreadable; truncated=len(candidates)>len(selected)
-    session_starts = {}
-    scan_cutoff = now() + dt.timedelta(seconds=120)
-    for _,path in selected:
+def _read_tail(f, sid, size, cutoff):
+    # Only retain normalized feed rows, counters and quota, never raw JSON or messages.
+    first = f.readline(1024 * 1024)
+    started = best = None
+    try:
+        meta = json.loads(first)
+        if meta.get('type') == 'session_meta':
+            identity = meta['payload'].get('id')
+            if isinstance(identity, str) and identity:
+                sid = identity
+                value = stamp(meta['payload'].get('timestamp') or meta['timestamp'])
+                if value.tzinfo is not None:
+                    started = value.astimezone(UTC)
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        pass
+    start = max(0, size - SESSION_TAIL_BYTES)
+    if start:
+        f.seek(start - 1)
+        if f.read(1) != b'\n':
+            f.readline(size - start)
+    else:
+        f.seek(0)
+    tokens, messages = [], {}
+    errors = 0
+    future = False
+    while (remaining := size - f.tell()) > 0:
+        line = f.readline(remaining)
+        if not line:
+            errors += 1
+            break
         try:
+            if not line.endswith(b'\n'):
+                continue
+            x = json.loads(line)
+            if not isinstance(x, dict) or x.get('type') != 'event_msg':
+                continue
+            p, t = x.get('payload'), stamp(x['timestamp'])
+            if not isinstance(p, dict) or t.tzinfo is None:
+                continue
+            if t > cutoff:
+                future = True
+                continue
+            typ = p.get('type')
+            if typ == 'token_count':
+                rl = p.get('rate_limits')
+                if isinstance(rl, dict) and rl.get('limit_id') in (None, 'codex'):
+                    d = quota_data(rl)
+                    if d and (best is None or t > best[0]):
+                        best = (t, d)
+                info = p.get('info')
+                total = (info.get('total_token_usage') or {}).get('total_tokens') if isinstance(info, dict) else None
+                if token_int(total):
+                    usage = info.get('last_token_usage')
+                    last = usage.get('total_tokens') if isinstance(usage, dict) else None
+                    last = last if token_int(last) and last <= total else None
+                    tokens.append((t.astimezone(UTC), total, last))
+            elif typ in ('task_started','task_complete','turn_aborted','error','agent_message'):
+                kind,summary={'task_started':('progress','Codex task started'),'task_complete':('completed','Codex task finished'),'turn_aborted':('error','Codex task interrupted'),'error':('error','Codex reported an error'),'agent_message':('message','New Codex message')}[typ]
+                if typ == 'task_complete' and p.get('error'):
+                    kind, summary = 'error', 'Codex task finished with an error'
+                key = hashlib.sha256(f'{sid}|{iso(t)}|{typ}'.encode()).hexdigest()[:24]
+                messages[key] = dict(id=key, occurredAt=iso(t), kind=kind, summary=summary, taskTitle=None)
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            errors += 1
+    return sid, started, best, tokens, messages, errors, future
+
+
+def _identity(stat):
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, SESSION_TAIL_BYTES
+
+
+def scan_local(root, zone, cache=None):
+    # One collector owns this in-memory index. Re-evaluate the original file
+    # selection, cross-file duplicates and day boundary on every poll.
+    candidates = []
+    errors = 0
+    for path in root.rglob('*.jsonl'):
+        try:
+            candidates.append((path.stat().st_mtime, path))
+        except OSError:
+            errors += 1
+    candidates.sort(reverse=True)
+    selected = candidates[:SESSION_FILE_LIMIT]
+    truncated = len(candidates) > len(selected)
+    scan_cutoff = now() + dt.timedelta(seconds=120)
+    clock = time.monotonic()
+    next_cache = {}
+    budget = SESSION_CACHE_ROWS
+    messages, counts, events, session_starts = {}, {}, {}, {}
+    best = None
+    files = 0
+    for _, path in selected:
+        try:
+            # Check the open handle, including on hits: permissions, rotation
+            # and file identity may have changed since enumeration.
             with path.open('rb') as f:
-                first=f.readline(1024*1024)
-                sid = path.relative_to(root).as_posix()
-                try:
-                    meta = json.loads(first)
-                    if meta.get('type') == 'session_meta':
-                        identity = meta['payload'].get('id')
-                        if isinstance(identity, str) and identity:
-                            sid = identity
-                            started = stamp(meta['payload'].get('timestamp') or meta['timestamp'])
-                            if started.tzinfo is not None:
-                                started = started.astimezone(UTC)
-                                session_starts[sid] = min(started, session_starts.get(sid, started))
-                except (ValueError,KeyError,TypeError,AttributeError,OverflowError):
-                    pass
-                f.seek(0,2); size=f.tell(); start=max(0,size-SESSION_TAIL_BYTES); truncated |= bool(start)
-                if start:
-                    f.seek(start - 1)
-                    if f.read(1) != b'\n':
-                        f.readline(size - start)
+                stat = os.fstat(f.fileno())
+                fingerprint = _identity(stat)
+                truncated |= stat.st_size > SESSION_TAIL_BYTES
+                hit = cache.get(path) if cache is not None else None
+                if hit and hit[0] == fingerprint and hit[1] > clock and hit[2] <= scan_cutoff:
+                    entry = hit
                 else:
-                    f.seek(0)
-                files+=1
-                while (remaining := size - f.tell()) > 0:
-                    line = f.readline(remaining)
-                    if not line:
+                    # Even growth can be a truncate-and-rewrite. A changed file
+                    # rebuilds its bounded tail, including the new cutoff line.
+                    for _ in range(2):
+                        f.seek(0)
+                        tail = _read_tail(f, path.relative_to(root).as_posix(), stat.st_size, scan_cutoff)
+                        stat = os.fstat(f.fileno())
+                        if fingerprint == _identity(stat):
+                            break
+                        # An active writer raced us. Retry once without caching
+                        # an incomplete view or starving the other files.
+                        fingerprint = _identity(stat)
+                        truncated |= stat.st_size > SESSION_TAIL_BYTES
+                    else:
                         errors += 1
-                        break
-                    try:
-                        if not line.endswith(b'\n'): continue
-                        x=json.loads(line)
-                        if not isinstance(x, dict) or x.get('type') != 'event_msg': continue
-                        p=x.get('payload'); t=stamp(x['timestamp'])
-                        if not isinstance(p,dict) or t.tzinfo is None or t>scan_cutoff: continue
-                        typ=p.get('type')
-                        if typ=='token_count':
-                            rl=p.get('rate_limits')
-                            if isinstance(rl,dict) and rl.get('limit_id') in (None,'codex'):
-                                d=quota_data(rl)
-                                if d and (best is None or t>best[0]): best=(t,d)
-                            info = p.get('info')
-                            total = (info.get('total_token_usage') or {}).get('total_tokens') if isinstance(info, dict) else None
-                            if token_int(total):
-                                usage = info.get('last_token_usage')
-                                last = usage.get('total_tokens') if isinstance(usage, dict) else None
-                                last = last if token_int(last) and last <= total else None
-                                counts[sid]=max(total,counts.get(sid,0))
-                                events.setdefault(sid, {}).setdefault(t.astimezone(UTC), set()).add((total, last))
-                        elif typ in ('task_started','task_complete','turn_aborted','error','agent_message'):
-                            kind,summary={'task_started':('progress','Codex task started'),'task_complete':('completed','Codex task finished'),'turn_aborted':('error','Codex task interrupted'),'error':('error','Codex reported an error'),'agent_message':('message','New Codex message')}[typ]
-                            if typ=='task_complete' and p.get('error'): kind,summary='error','Codex task finished with an error'
-                            id=hashlib.sha256(f'{sid}|{iso(t)}|{typ}'.encode()).hexdigest()[:24]
-                            messages[id]={'id':id,'occurredAt':iso(t),'kind':kind,'summary':summary,'taskTitle':None}
-                    except (ValueError,KeyError,TypeError,AttributeError,OverflowError): errors+=1
-        except OSError: errors+=1
+                        continue
+                    entry = (fingerprint, clock + SESSION_CACHE_SECONDS, scan_cutoff, tail)
+            sid, started, quota_row, tokens, feed_rows, bad, future = entry[3]
+            files += 1
+            errors += bad
+            records = len(tokens) + len(feed_rows)
+            if (cache is not None and stat.st_ino and not bad and not future
+                    and records <= budget and len(sid) <= 256):
+                next_cache[path] = entry
+                budget -= records
+            if started is not None:
+                session_starts[sid] = min(started, session_starts.get(sid, started))
+            if quota_row and (best is None or quota_row[0] > best[0]):
+                best = quota_row
+            for at, total, last in tokens:
+                counts[sid] = max(total, counts.get(sid, 0))
+                events.setdefault(sid, {}).setdefault(at, set()).add((total, last))
+            messages.update(feed_rows)
+        except OSError:
+            errors += 1
+    if cache is not None:
+        cache.clear()
+        cache.update(next_cache)
     quota=packet('codex.quota',best[1],best[0]) if best else None
     rows=sorted(messages.values(),key=lambda x:stamp(x['occurredAt']),reverse=True)[:32]
     # updatedAt is the feed snapshot observation; occurredAt stays with each event.
@@ -279,7 +353,32 @@ def stop_app_server(proc, is_batch):
 def rpc_call(exe, method, timeout=25):
     return rpc_sequence(exe, [(method, {})], timeout)[0]
 
+class _RpcRound(contextlib.ExitStack):
+    """Lazily reuse one initialized child for adjacent reads in this collection only."""
+    def __init__(self, exe):
+        super().__init__()
+        self.exe = exe
+        self.invoke = None
+
+    def restart(self):
+        self.invoke = None
+        self.close()
+
+    def call(self, calls, timeout):
+        if self.invoke is None:
+            self.invoke = self.enter_context(_app_server(self.exe, timeout))
+        return self.invoke(calls, timeout)
+
+
 def rpc_sequence(exe, calls, timeout=25):
+    if isinstance(exe, _RpcRound):
+        return exe.call(calls, timeout)
+    with _app_server(exe, timeout) as invoke:
+        return invoke(calls, timeout)
+
+
+@contextlib.contextmanager
+def _app_server(exe, timeout):
     # Codex manages its existing authentication.
     if STOP.is_set():
         raise RuntimeError('Bridge stopping')
@@ -336,11 +435,20 @@ def rpc_sequence(exe, calls, timeout=25):
     try:
         send({'id':1,'method':'initialize','params':{'clientInfo':{'name':'nivea_bridge','version':'0.1.0'},'capabilities':{'experimentalApi':True}}}); receive(1)
         send({'method':'initialized'})
-        results = []
-        for request_id, (method, params) in enumerate(calls, 2):
-            send({'id':request_id, 'method':method, 'params':params})
-            results.append(receive(request_id))
-        return results
+        request_id = 1
+        def invoke(calls, timeout):
+            nonlocal request_id, deadline
+            if request_id > 1:
+                deadline = time.monotonic() + timeout
+            results = []
+            for method, params in calls:
+                if STOP.is_set():
+                    raise RuntimeError('Bridge stopping')
+                request_id += 1
+                send({'id':request_id, 'method':method, 'params':params})
+                results.append(receive(request_id))
+            return results
+        yield invoke
     finally:
         stop_app_server(proc, isinstance(command, str))
         reader.join(timeout=1)
@@ -367,6 +475,9 @@ def read_account_usage(exe, zone, assume_missing_zero=False):
             raise
     # Read profile and credential in a single CLI session. A changed snapshot
     # must wait for the next ordinary poll, even if its lifetime is identical.
+    if isinstance(exe, _RpcRound):
+        exe.restart()
+        exe = exe.exe  # Fresh WHAM confirmation, closed before the network request.
     confirmed, auth = rpc_sequence(exe, [
         ('account/usage/read', {}),
         ('getAuthStatus', {'includeToken': True, 'refreshToken': False}),
@@ -441,6 +552,7 @@ class Store:
         self.lock = threading.RLock()
         self.data = {}
         self.diagnostic = {}
+        self.session_cache = {}
         self.errors = {}
         self.mode = 'live'
         self.scope = None
@@ -551,7 +663,7 @@ def account_error(exc):
 
 def collect_once(store, args, zone):
     try:
-        q, feed, diag = scan_local(args.codex_home / 'sessions', zone)
+        q, feed, diag = scan_local(args.codex_home / 'sessions', zone, store.session_cache)
         with store.lock:
             store.diagnostic = diag
         if feed:
@@ -577,8 +689,13 @@ def collect_once(store, args, zone):
         store.error('codex.usage', 'Account collection disabled')
         return
 
+    with _RpcRound(args.codex_exe) as rpc:
+        _collect_account(store, args, zone, rpc)
+
+
+def _collect_account(store, args, zone, rpc):
     try:
-        scope = account_scope(args.codex_exe)
+        scope = account_scope(rpc)
     except Exception:
         for kind in ('codex.quota', 'codex.usage'):
             store.error(kind, 'Account identity unavailable')
@@ -595,21 +712,29 @@ def collect_once(store, args, zone):
     for kind in ('codex.quota', 'codex.usage'):
         try:
             if kind == 'codex.quota':
-                snapshot = current_quota(args.codex_exe)
+                snapshot = current_quota(rpc)
             else:
                 snapshot, wham_confirmed = read_account_usage(
-                    args.codex_exe, zone,
+                    rpc, zone,
                     assume_missing_zero=getattr(args, 'assume_missing_zero', False))
-            after = account_scope(args.codex_exe)
+            # A running CLI may hold a stale identity after an external login.
+            # Recheck in a fresh process, then reuse it for the next read.
+            rpc.restart()
+            after = account_scope(rpc)
             bind_scope(after)
             if after != scope:
-                raise ValueError('account changed during read')
+                # Both snapshots have been dropped. Do not start WHAM reads
+                # for a different account before the next collection.
+                for affected in ('codex.quota', 'codex.usage'):
+                    store.error(affected, account_error(ValueError('account changed during read')))
+                return
             if kind == 'codex.usage':
                 store.put(snapshot, usage_scope=scope, wham_confirmed=wham_confirmed)
             else:
                 store.put(snapshot)
                 store.error(kind)
         except Exception as exc:
+            rpc.restart()
             store.error(kind, account_error(exc))
 
 def collect(store,args,zone):

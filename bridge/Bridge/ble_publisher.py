@@ -1,4 +1,5 @@
 """Publish the Bridge's real snapshots over the reusable BLE transport."""
+import copy
 import hashlib
 import json
 import logging
@@ -43,6 +44,8 @@ class Publisher:
         self._meta = {}
         self._connected = False
         self._generation = None
+        self._clean_round = None
+        self._offline_wait = interval
         if getattr(store, 'mode', 'live') != 'live':
             log.warning('BLE publisher is running in %s mode; payloads are not production live data',
                         store.mode)
@@ -158,6 +161,10 @@ class Publisher:
                 log.warning('BLE link lost; waiting for reconnect')
             self._connected = False
             self._sent.clear()
+            self._clean_round = None
+            if getattr(tx, 'recovery_active', False):
+                # The transport owns discovery and backoff. Do not race it.
+                return 0
             try:
                 tx.connect()
             except Exception as exc:
@@ -177,10 +184,18 @@ class Publisher:
             # ACKs from a previous connection cannot suppress this connection's
             # snapshots. Each module must earn its own new acknowledgement.
             self._sent.clear()
+            self._clean_round = None
             self._connected = True
             self._generation = generation
 
+        # Re-evaluate time-dependent freshness and calendar selection even on
+        # idle rounds. Only skip serialization if every message was ACKed on
+        # this generation. A detached copy also detects in-place changes.
         messages = self.messages()
+        if self._clean_round == messages and self._same_connection(generation):
+            return 0
+        self._clean_round = None
+        complete = True
         sent = 0
         for message in messages:
             if not self._same_connection(generation):
@@ -197,6 +212,7 @@ class Publisher:
             try:
                 ack = tx.send(message)
             except Exception as exc:
+                complete = False
                 log.warning('BLE send failed module=%s: %s', key, exc)
                 if not self._same_connection(generation):
                     self._connected = False
@@ -217,6 +233,8 @@ class Publisher:
             log.debug('BLE ACK module=%s msgId=%s len=%s crc32=%s', key,
                       getattr(ack, 'msg_id', None), getattr(ack, 'length', None),
                       getattr(ack, 'crc32', None))
+        if complete and self._same_connection(generation):
+            self._clean_round = copy.deepcopy(messages)
         if sent:
             log.info('BLE published %d message(s)%s', sent,
                      ' (resend after reconnect)' if new_connection else '')
@@ -228,7 +246,15 @@ class Publisher:
                 self.publish_once()
             except Exception:
                 log.exception('BLE publisher round failed')
-            stop.wait(self.interval)
+            # Cold start without a device has no transport reconnect task.
+            # Only this case backs off. Auto-recovery and connected calendar
+            # requests keep the existing cadence.
+            if self.transport.is_connected or getattr(self.transport, 'recovery_active', False):
+                self._offline_wait = self.interval
+                stop.wait(self.interval)
+            else:
+                stop.wait(self._offline_wait)
+                self._offline_wait = min(max(60, self.interval), 2 * self._offline_wait)
 
 
 def run(store, stop, now, usage_observation, transport_factory=None, interval=15):

@@ -1,3 +1,9 @@
+# Bridge 0.1.14 · PERF-11–13 candidate
+
+- PERF-12 reuses bounded, per-file session summaries and short-lived App Server reads within a single collection. Fresh identity checks, UTC aggregation and WHAM confirmation still apply.
+- Avoid re-encoding unchanged acknowledged BLE snapshots and duplicate Publisher reconnects during transport recovery. Keep connection-generation replay, calendar requests and per-module acknowledgements.
+- See README-UPDATE.md for the verified in-place Update-Bridge.cmd workflow and rollback. Identify this candidate by its manifest. The runtime version is unchanged.
+
 # Bridge 0.1.10 · BRIDGE-USAGE-02
 
 - 恢复 `assumeMissingZero` / `--assume-missing-zero` 对账户 Usage 采集的作用。在统计起点已覆盖且可见日桶合计等于账户累计时，按现有稀疏日桶规则将缺失的已完成日期补为 0。

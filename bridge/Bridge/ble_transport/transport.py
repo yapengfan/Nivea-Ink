@@ -198,6 +198,12 @@ class BleTransport:
         with self._status_lock:
             return self._status.connected
 
+    @property
+    def recovery_active(self) -> bool:
+        # Publisher hint only. Explicit connect calls still serialize on _op_lock.
+        task = self._reconnect_task
+        return task is not None and not task.done()
+
     def connect(self, timeout: float | None = None) -> ConnectionStatus:
         """Scan for H716 (by Service UUID), establish connection, and subscribe to ACK."""
         self._ensure_not_closed()
