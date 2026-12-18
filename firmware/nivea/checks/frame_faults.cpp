@@ -45,11 +45,18 @@ static int xSemaphoreTake(int *sem, unsigned ticks) {
     assert(sem && ticks > 0 && ticks != portMAX_DELAY);
     return ++waits != timeoutAt && !(cancelled && wedged);
 }
-static void vTaskDelete(int *p) { assert(p); ++deleted; }
+static int notifications;
+static unsigned ulTaskNotifyTake(int, unsigned) { return 1; }
+static void xSemaphoreGive(int *) {}
+static void xTaskNotifyGive(int *task) {
+    assert(task == &tasks[notifications % 2]);
+    ++notifications;
+}
 static void vSemaphoreDelete(int *p) { assert(p); ++released; }
 #include "../../src/epd_frame_pair.inc"
 static void run(int sf, int tf, int timeout, bool stuck = false) {
-    semCalls=starts=deleted=released=waits=0;
+    workers[0] = workers[1] = {};
+    notifications=semCalls=starts=deleted=released=waits=0;
     semFail=sf; taskFail=tf; timeoutAt=timeout; wedged=stuck;
     priority=1;
     frame_pipeline_ok=true; clear_cancel();
@@ -63,15 +70,23 @@ static void run(int sf, int tf, int timeout, bool stuck = false) {
     }
     bool normal = !sf && !tf && !timeout;
     assert(priority == 1 && frame_pipeline_ok == normal);
-    assert(released == semCalls - (sf ? 1 : 0));
-    assert(deleted == starts - (tf ? 1 : 0));
-    assert(normal ? starts == 30 : starts <= (timeout ? ((timeout+1)/2)*2 : 2));
+    assert(released == (tf ? 1 : 0));
+    assert(starts <= 2);
+    if (normal) {
+        assert(notifications == 30 && waits == 30);
+        epd_draw_image({960}, &dummy, BLACK_ON_WHITE);
+        assert(starts == 2 && semCalls == 2 && notifications == 60 && waits == 60);
+    }
     if (!normal) {
         queuedRows = 4;
         skipping = 2;
         output_queue = &queuedRows;
         assert(epd_recover_pipeline());
         assert(frame_pipeline_ok && !cancelled && !queuedRows && !skipping);
+        semFail = taskFail = timeoutAt = 0;
+        semCalls = workers[0].task ? (workers[1].task ? 2 : 1) : 0;
+        epd_draw_image({960}, &dummy, BLACK_ON_WHITE);
+        assert(frame_pipeline_ok && priority == 1);
     }
 }
 int main() {

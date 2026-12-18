@@ -22,48 +22,75 @@ static bool finish_worker(TaskHandle_t task, SemaphoreHandle_t done) {
         if (xSemaphoreTake(done, pdMS_TO_TICKS(1000)) != pdTRUE)
             pipeline_stuck(); // Non-returning: a live worker may still own the peripheral.
     }
-    vTaskDelete(task);
+
     return completed;
+}
+
+// Single synchronous presenter owns both slots. A notification publishes a
+// phase; each completion releases its slot before the presenter reuses it.
+typedef struct {
+    TaskHandle_t task;
+    OutputParams job;
+    void (*run)(OutputParams *);
+} PhaseWorker;
+static PhaseWorker workers[2];
+
+static void phase_worker(void *arg) {
+    PhaseWorker *worker = (PhaseWorker *)arg;
+    for (;;) {
+        if (!ulTaskNotifyTake(pdTRUE, portMAX_DELAY))
+            continue;
+        worker->run(&worker->job);
+        xSemaphoreGive(worker->job.done_smphr);
+    }
+}
+
+static bool ensure_workers(void) {
+    for (int i = 0; i < 2; ++i) {
+        PhaseWorker *w = &workers[i];
+        if (w->task)
+            continue;
+        w->run = i ? feed_display : provide_out;
+        w->job.done_smphr = xSemaphoreCreateBinary();
+        if (!w->job.done_smphr)
+            return false;
+        if (xTaskCreatePinnedToCore(phase_worker, i ? "render" : "provide_out",
+                                    8192, w, 10, &w->task, i) != pdPASS) {
+            vSemaphoreDelete(w->job.done_smphr);
+            w->job.done_smphr = NULL;
+            w->task = NULL;
+            return false;
+        }
+    }
+    return true;
 }
 
 void IRAM_ATTR epd_draw_image(Rect_t area, uint8_t *data, DrawMode_t mode) {
     if (!frame_pipeline_ok)
         return;
-    SemaphoreHandle_t fetch_sem = xSemaphoreCreateBinary();
-    SemaphoreHandle_t feed_sem = fetch_sem ? xSemaphoreCreateBinary() : NULL;
-    if (!feed_sem)
+    if (!ensure_workers()) {
         frame_pipeline_ok = false;
+        return;
+    }
     clear_cancel();
-    // The loop task and feeder share a core. A busy feeder must not starve
-    // the supervisor when the kernel wakes it at a completion deadline.
     UBaseType_t previous_priority = uxTaskPriorityGet(NULL);
     vTaskDelay(10);
     for (uint8_t k = 0; frame_pipeline_ok && k < 15; ++k) {
-        OutputParams p1 = {
-            .area = area, .data_ptr = data, .frame = k, .mode = mode, .done_smphr = fetch_sem,
-        };
-        OutputParams p2 = p1;
-        p2.done_smphr = feed_sem;
-        TaskHandle_t producer = NULL, feeder = NULL;
         if (previous_priority <= 10)
             vTaskPrioritySet(NULL, 11);
-        bool started = xTaskCreatePinnedToCore((void (*)(void *))provide_out, "provide_out",
-                               8192, &p1, 10, &producer, 0) == pdPASS;
-        if (started)
-            started = xTaskCreatePinnedToCore((void (*)(void *))feed_display, "render",
-                               8192, &p2, 10, &feeder, 1) == pdPASS;
-        if (!started)
-            cancel_frame();
-        // Never short-circuit joins: neither worker may retain this stack frame.
-        bool produced = finish_worker(producer, fetch_sem);
-        bool rendered = finish_worker(feeder, feed_sem);
+        for (int i = 0; i < 2; ++i) {
+            OutputParams *job = &workers[i].job;
+            job->area = area;
+            job->data_ptr = data;
+            job->frame = k;
+            job->mode = mode;
+            xTaskNotifyGive(workers[i].task);
+        }
+        bool produced = finish_worker(workers[0].task, workers[0].job.done_smphr);
+        bool rendered = finish_worker(workers[1].task, workers[1].job.done_smphr);
         if (previous_priority <= 10)
             vTaskPrioritySet(NULL, previous_priority);
-        frame_pipeline_ok = started && produced && rendered && !frame_cancelled();
+        frame_pipeline_ok = produced && rendered && !frame_cancelled();
         vTaskDelay(5);
     }
-    if (fetch_sem)
-        vSemaphoreDelete(fetch_sem);
-    if (feed_sem)
-        vSemaphoreDelete(feed_sem);
 }

@@ -1056,8 +1056,7 @@ static void IRAM_ATTR provide_out(OutputParams *params)
         }
     }
     vTaskDelay((const TickType_t )5);
-    xSemaphoreGive(params->done_smphr);
-    vTaskDelay(portMAX_DELAY);
+
 }
 
 
@@ -1101,8 +1100,7 @@ static void IRAM_ATTR feed_display(OutputParams *params)
     }
     epd_end_frame();
 
-    xSemaphoreGive(params->done_smphr);
-    vTaskDelay(portMAX_DELAY);
+
 }
 
 /******************************************************************************/
