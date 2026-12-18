@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <stdint.h>
+#include "deadline.h"
 
 namespace Battery {
 enum class Level { Unknown, Normal, Low, Critical };
@@ -40,8 +41,11 @@ inline Reading filter(int (&samples)[11]) {
     for (int i = 2; i <= 8; ++i) sum += samples[i];
     return estimate((sum * 2 + 3) / 7);
 }
+inline uint32_t nextWaitMs(uint32_t now, uint32_t last, uint32_t panelOff) {
+    return Deadline::both(Deadline::after(now, last, 60000), Deadline::after(now, panelOff, 1500));
+}
 inline bool due(uint32_t now, uint32_t last, uint32_t panelOff) {
-    return now - last >= 60000 && now - panelOff >= 1500;
+    return !nextWaitMs(now, last, panelOff);
 }
 Reading sample();
 }

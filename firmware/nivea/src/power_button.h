@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "deadline.h"
 
 class ReleaseGuard {
     uint32_t released;
@@ -20,6 +21,12 @@ class PowerButton {
         raw = stable = down;
         blocked = true;
         edge = now;
+    }
+    uint32_t nextWaitMs(uint32_t now) const {
+        if (blocked) return raw ? UINT32_MAX : Deadline::after(now, edge, 35);
+        if (raw != stable) return Deadline::after(now, edge, 35);
+        if (!stable) return UINT32_MAX;
+        return Deadline::both(Deadline::after(now, edge, 35), Deadline::after(now, start, 2000));
     }
     Action update(bool down, uint32_t now) {
         if (raw != down) {

@@ -6,7 +6,9 @@
 #include <epd_driver.h>
 #include <esp_heap_caps.h>
 #include "application.h"
+#include "bridge_client.h"
 #include "input.h"
+#include "loop_wake.h"
 #include "power_button.h"
 #include "power_manager.h"
 #include "display.h"
@@ -61,6 +63,14 @@ TestSerial Serial;
 TestEsp ESP;
 uint32_t millis() { return ticks; }
 void delay(unsigned n) { ticks += n; }
+static uint32_t nextSleep = 0;
+void LoopWake::wait(uint32_t ms) {
+    assert(ms <= 1000);
+    nextSleep = ms;
+    ++ticks; // Test fixtures advance the fake clock and inject events explicitly.
+}
+uint32_t Input::nextWaitMs(uint32_t) { return pending ? 0u : UINT32_MAX; }
+uint32_t BridgeClient::nextWaitMs(uint32_t now) { return background.nextWaitMs(now); }
 bool psramFound() { return hasPsram; }
 void *ps_malloc(size_t n) {
     assert(n == Canvas::FrameBytes || n == Canvas::FrameBytes + LocalRefresh::ScratchBytes);
@@ -417,8 +427,34 @@ void batteryAndButton() {
     std::puts("PASS voltage curve/filter/faults, refresh thresholds, panel settling, wake suppression, debounce, short/long and wrap");
 }
 
+void deadlineTests() {
+    const uint32_t start = UINT32_MAX - 10;
+    PowerButton key;
+    key.reset(false, start);
+    assert(key.nextWaitMs(start + 30) == 5);
+    key.update(false, start + 35);
+    assert(key.nextWaitMs(start + 35) == UINT32_MAX);
+    key.update(true, start + 40);
+    assert(key.nextWaitMs(start + 41) == 34);
+    key.update(true, start + 75);
+    assert(key.nextWaitMs(start + 2000) == 40);
+    assert(key.update(true, start + 2040) == PowerButton::Shutdown);
+    assert(key.nextWaitMs(start + 2040) == UINT32_MAX);
+    assert(Battery::nextWaitMs(start + 60000, start, start + 59400) == 900);
+    RefreshGate gate;
+    gate.presented(start);
+    assert(gate.nextWaitMs(start + 329) == 1 && gate.allows(start + 330));
+    Sync::PageChanges batch;
+    for (unsigned i = 0; i <= 4800; i += 800) batch.touch(Page::News, start + i);
+    assert(batch.nextWaitMs(start + 4800) == 200 && !batch.release(start + 4999));
+    assert(batch.release(start + 5000) && batch.nextWaitMs(start + 5000) == UINT32_MAX);
+    assert(batch.pending(Page::News)); // Ready offscreen, no busy loop.
+    std::puts("PASS deadlines: rollover, debounce/hold, ADC settle, gate, 5s cap, offscreen");
+}
+
 void pages(const char *folder) {
     batteryAndButton();
+    deadlineTests();
     std::vector<uint8_t> mem(Canvas::FrameBytes);
     Canvas c(mem.data());
     Navigation n;
@@ -1087,6 +1123,8 @@ void application(const char *folder) {
     assert(draws == 1 && allocations == 2 && samples == 10);
     auto &data = Application::data();
     assert(data.portraitIndex == 0);
+    loop();
+    assert(nextSleep > 0);
     const auto resetDraws = draws;
     const auto resetSuccesses = data.refreshes;
     // Simulate clock projections, independent of the RTC mock's initial date.
@@ -1144,6 +1182,7 @@ void application(const char *folder) {
             BridgeClient::background.touch(Sync::Quota, ticks);
             loop();
             assert(draws == 5 && partialDraws == 8);
+            assert(nextSleep <= Sync::PageChanges::QuietMs && nextSleep > 0);
             ticks += 400;
             data.music.title = "Latest in batch";
             BridgeClient::background.touch(Sync::ComputerMusic, ticks);

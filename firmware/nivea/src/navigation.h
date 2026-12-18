@@ -1,4 +1,5 @@
 #pragma once
+#include "deadline.h"
 #include <stdint.h>
 #include "calendar_page.h"
 enum class Section { Work, Life, System };
@@ -72,7 +73,8 @@ class GestureReader {
 };
 class RefreshGate {
   public:
-    bool allows(uint32_t now) const { return !drawn || now - last >= 330; }
+    uint32_t nextWaitMs(uint32_t now) const { return drawn ? Deadline::after(now, last, 330) : 0; }
+    bool allows(uint32_t now) const { return !nextWaitMs(now); }
     void presented(uint32_t now) {
         drawn = true;
         last = now;

@@ -8,6 +8,7 @@ void begin(ProductData &);
 void poll(ProductData &, uint32_t now);
 void pollCalendar(ProductData &, const Navigation &, uint32_t now);
 void flushPageChanges(ProductData &, uint32_t now);
+uint32_t nextWaitMs(uint32_t now);
 bool resetOnlyPending();
 bool pendingPageChanges(Page);
 void pagePresented(Page);

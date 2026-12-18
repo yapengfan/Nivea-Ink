@@ -48,8 +48,13 @@ class PageChanges {
         waiting &= ~bit(page);
         ready &= ~bit(page);
     }
+    // Released pages can be off screen indefinitely; only waiting has a deadline.
+    uint32_t nextWaitMs(uint32_t now) const {
+        return waiting ? Deadline::sooner(Deadline::after(now, latest, QuietMs),
+                                           Deadline::after(now, first, MaxWaitMs)) : UINT32_MAX;
+    }
     uint32_t release(uint32_t now) {
-        if (!waiting || (now - latest < QuietMs && now - first < MaxWaitMs))
+        if (nextWaitMs(now) != 0)
             return 0;
         const auto pages = waiting;
         ready |= pages;

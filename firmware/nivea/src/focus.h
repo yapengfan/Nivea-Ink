@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include "deadline.h"
 
 namespace Focus {
 constexpr uint32_t Minute = 60000;
@@ -45,6 +46,11 @@ class Timer {
     void tick(uint32_t now, int64_t wall);
     bool command(Command action, uint32_t now, int64_t wall);
     View view() const;
+    uint32_t nextWaitMs(uint32_t now) const {
+        if (state_.mode != Mode::Running || !state_.remaining) return UINT32_MAX;
+        // Ceiling-minute display and completion both advance at this boundary.
+        return Deadline::after(now, last_, (state_.remaining - 1) % Minute + 1);
+    }
     bool checkpoint(int64_t wall);
 
   private:

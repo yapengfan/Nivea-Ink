@@ -28,10 +28,14 @@ void stages() {
         assert(t.command(presets[i], 0, Noon) == (i != 1));
         assert(t.view().minutes == minutes[i]);
         assert(t.command(Command::Start, 0, Noon));
+        assert(t.nextWaitMs(0) == Minute && t.nextWaitMs(Minute - 1) == 1);
+        assert(t.nextWaitMs(Minute) == 0);
         const auto afterStart = writes;
         t.tick(minutes[i] * Minute - 1, Noon + minutes[i] * Minute - 1);
         assert(t.view().minutes == 1 && t.view().mode == Mode::Running && writes == afterStart);
+        assert(t.nextWaitMs(minutes[i] * Minute - 1) == 1);
         t.tick(minutes[i] * Minute, Noon + minutes[i] * Minute);
+        assert(t.nextWaitMs(minutes[i] * Minute) == UINT32_MAX);
         assert(t.view().mode == Mode::Done && t.view().completed && t.view().rounds == 1 &&
                t.view().todayMinutes == minutes[i] && writes == afterStart + 1);
     }

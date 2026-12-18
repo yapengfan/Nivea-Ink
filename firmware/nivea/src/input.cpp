@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include "power_button.h"
 #include "touch_power.h"
+#include "loop_wake.h"
 #include <driver/rtc_io.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -50,10 +51,19 @@ uint8_t edgeStorage[16 * sizeof(Edge)];
 QueueHandle_t edges;
 std::atomic<bool> overflow{false};
 
+// Keep this IRAM routine local. A weak inline copy can put the Xtensa
+// literal pool beyond L32R range at link time.
+void IRAM_ATTR wakeLoopFromISR() {
+    BaseType_t wake = pdFALSE;
+    if (LoopWake::owner) vTaskNotifyGiveFromISR(LoopWake::owner, &wake);
+    if (wake) portYIELD_FROM_ISR();
+}
+
 void IRAM_ATTR buttonEdge() {
     Edge event{millis(), digitalRead(BUTTON_1) == LOW};
     if (!xQueueSendFromISR(edges, &event, nullptr))
         overflow.store(true, std::memory_order_relaxed);
+    wakeLoopFromISR();
 }
 
 // Replay both edges of a press even if an EPD waveform blocked the application.
@@ -77,7 +87,10 @@ uint32_t previousPoll = 0;
 uint32_t pollIntervalMs = PollIntervalMs;
 std::atomic<bool> touchPending{false};
 
-void IRAM_ATTR touchInterrupt() { touchPending.store(true, std::memory_order_relaxed); }
+void IRAM_ATTR touchInterrupt() {
+    touchPending.store(true, std::memory_order_relaxed);
+    wakeLoopFromISR();
+}
 }
 
 bool Input::begin(TwoWire &wire, bool busReady, int width, int height)
@@ -151,6 +164,14 @@ bool Input::poll(InputEvent &event)
     }
     return true;
 }
+uint32_t Input::nextWaitMs(uint32_t now) {
+    if (overflow.load() || uxQueueMessagesWaiting(edges) || touchPending.load()) return 0;
+    const uint32_t fallback = touchReady
+        ? Deadline::after(now, previousPoll, wasTouched ? PollIntervalMs : pollIntervalMs)
+        : UINT32_MAX;
+    return Deadline::sooner(button.nextWaitMs(now), fallback);
+}
+
 void Input::setLowPower(bool enabled)
 {
     pollIntervalMs = enabled ? 250 : PollIntervalMs;

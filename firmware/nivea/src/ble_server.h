@@ -1,9 +1,11 @@
 #pragma once
 #include <cstddef>
+#include <stdint.h>
 namespace BleServer {
 using Delivery = bool (*)(const char *, size_t);
 void begin(Delivery);
 void poll();
+uint32_t nextWaitMs(uint32_t now);
 void stopForSleep();
 bool connected();
 bool ready();

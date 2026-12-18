@@ -11,6 +11,7 @@
 #include "ble_server.h"
 #include "power_button.h"
 #endif
+#include "loop_wake.h"
 #include "application.h"
 #include "display.h"
 #include "input.h"
@@ -19,6 +20,10 @@
 #include "power_manager.h"
 #include "firmware_version.h"
 #include <esp32-hal-cpu.h>
+
+#if defined(ARDUINO_ARCH_ESP32)
+TaskHandle_t LoopWake::owner = nullptr;
+#endif
 
 namespace {
 Display display;
@@ -163,14 +168,30 @@ void renderFrame() {
     auto canvas = display.canvas();
     drawPage(canvas, navigation, state);
 }
+bool needsFrame() {
+    const auto index = int(navigation.page);
+    return displayReady && (requestedSources || state.refreshSources[index] ||
+                            visiblePage != navigation.page || visibleRevision != state.revision[index]);
+}
+uint32_t displayWait(uint32_t now) {
+    return Deadline::both(refresh.nextWaitMs(now), Deadline::after(now, displayFailedAt, displayRetryDelay));
+}
+// Recompute after synchronous waveforms. An expired deadline gets a one-tick
+// yield, and off-screen dirty bits never keep the owner task spinning.
+uint32_t nextLoopWaitMs(uint32_t now) {
+    uint32_t wait = Deadline::after(now, lastClockRead, 1000);
+    wait = Deadline::sooner(wait, focus.nextWaitMs(now));
+    wait = Deadline::sooner(wait, Battery::nextWaitMs(now, lastBatterySample, lastPanelOff));
+    wait = Deadline::sooner(wait, Input::nextWaitMs(now));
+    wait = Deadline::sooner(wait, BridgeClient::nextWaitMs(now));
+    return needsFrame() ? Deadline::sooner(wait, displayWait(now)) : wait;
+}
 void present() {
     const auto pageId = navigation.page;
     const auto index = int(pageId);
     const uint32_t version = state.revision[index];
     const auto now = millis();
-    if (!displayReady || now - displayFailedAt < displayRetryDelay || !refresh.allows(now) ||
-        (!requestedSources && !state.refreshSources[index] &&
-         visiblePage == pageId && visibleRevision == version))
+    if (!needsFrame() || displayWait(now))
         return;
     // On diagnostics pages a fresh heap sample or refresh counter would turn
     // an isolated battery change into a gray full-frame refresh. The application
@@ -316,7 +337,15 @@ void present() {
 ProductData &Application::data() { return state; }
 void setup() {
     const auto bootStart = millis();
+#if defined(ARDUINO_ARCH_ESP32)
+    LoopWake::begin();
+    // Allow a complete provisioning line to queue across a blocked display or idle wait.
+    const bool rxReady = Serial.setRxBufferSize(2112) >= 2112;
+#endif
     Serial.begin(115200);
+#if defined(ARDUINO_ARCH_ESP32)
+    if (!rxReady) Serial.println("[INPUT] Limited serial RX capacity");
+#endif
     logLoopStack("setup_enter");
     BridgeClient::loadDisplayFaults(state);
     displayReady = display.begin();
@@ -397,5 +426,5 @@ void loop() {
         firstLoop = false;
         logLoopStack("first_loop_complete");
     }
-    delay(Power::loopDelayMs());
+    LoopWake::wait(nextLoopWaitMs(millis()));
 }

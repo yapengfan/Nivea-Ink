@@ -15,6 +15,8 @@
 
 #include "ble_protocol.h"
 #include "ble_server.h"
+#include "loop_wake.h"
+#include "deadline.h"
 
 namespace {
 BleServer::Delivery g_delivery = nullptr;
@@ -120,6 +122,7 @@ void queueErrorAckLocked(uint16_t msgId, const char *reason) {
     w.EndObject();
     g_pendingAck.json = sb.GetString();
     g_pendingAck.ready = true;
+    LoopWake::notify();
 }
 
 std::string buildOkAck(uint16_t msgId, size_t len, uint32_t crc32, uint16_t chunks,
@@ -211,6 +214,7 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
             g_connEvent.peerAddr = NimBLEAddress(desc->peer_ota_addr).toString();
             xSemaphoreGive(g_mutex);
         }
+        LoopWake::notify();
     }
 
     void onDisconnect(NimBLEServer *, ble_gap_conn_desc *desc) override {
@@ -227,6 +231,7 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
             g_connEvent.peerAddr = NimBLEAddress(desc->peer_ota_addr).toString();
             xSemaphoreGive(g_mutex);
         }
+        LoopWake::notify();
     }
 
     void onMTUChange(uint16_t MTU, ble_gap_conn_desc *desc) override {
@@ -250,6 +255,7 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
                 xSemaphoreGive(g_mutex);
             }
         }
+        LoopWake::notify();
     }
 };
 
@@ -341,7 +347,9 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
             }
         }
 
+        const bool wake = hdr.chunkIdx == 0 || g_completed.ready;
         xSemaphoreGive(g_mutex);
+        if (wake) LoopWake::notify();
     }
 };
 
@@ -447,6 +455,11 @@ void BleServer::begin(Delivery delivery) {
                   BlePoc::kServiceUuid, NimBLEDevice::getNumBonds());
 }
 
+uint32_t BleServer::nextWaitMs(uint32_t now) {
+    return ready() && !connected()
+        ? Deadline::after(now, g_advertisingCheckedAt, AdvertisingRetryMs) : UINT32_MAX;
+}
+
 void BleServer::poll() {
     if (!g_mutex || !ready()) return;
     maintainAdvertising(millis());
@@ -478,6 +491,9 @@ void BleServer::poll() {
             g_completed.ready = false;
         }
         xSemaphoreGive(g_mutex);
+    } else {
+        // A callback may have been preempted while holding a pending ACK.
+        LoopWake::notify();
     }
 
     if (connEvt.changed) {

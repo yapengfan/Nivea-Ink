@@ -155,7 +155,7 @@ void provisioning() {
     static char buf[2048];
     static size_t used = 0;
     static bool overflow = false;
-    for (int i = 0; i < 128 && Serial.available(); ++i) {
+    for (int i = 0; i < 128 && Serial.available() > 0; ++i) {
         int ch = Serial.read();
         if (ch == '\r')
             continue;
@@ -652,6 +652,18 @@ void pollCalendar(ProductData &ui, const Navigation &nav, uint32_t now) {
     }
     lastStatus = status;
 }
+static uint32_t lastCheck = 0;
+static constexpr uint32_t QualityCheckMs = 250;
+
+uint32_t nextWaitMs(uint32_t now) {
+    if (Serial.available() > 0 || (queue && uxQueueMessagesWaiting(queue)) ||
+        (calendarMailbox && uxQueueMessagesWaiting(calendarMailbox)) ||
+        (calendarRangeReply && uxQueueMessagesWaiting(calendarRangeReply)))
+        return 0;
+    auto wait = Deadline::sooner(changes.nextWaitMs(now), BleServer::nextWaitMs(now));
+    return cfg.generation ? Deadline::sooner(wait, Deadline::after(now, lastCheck, QualityCheckMs)) : wait;
+}
+
 void poll(ProductData &ui, uint32_t now) {
     provisioning();
     BleServer::poll();
@@ -779,14 +791,13 @@ void poll(ProductData &ui, uint32_t now) {
             break;
         }
     }
-    static uint32_t lastCheck = 0;
     CalendarSnapshot calendar;
     if (calendarMailbox && xQueueReceive(calendarMailbox, &calendar, 0) == pdTRUE) {
         view.calendarSnapshot = calendar;
         changed = true;
         changes.touch(Calendar, now);
     }
-    if (!received && !changed && now - lastCheck < 250)
+    if (!received && !changed && now - lastCheck < QualityCheckMs)
         return;
     lastCheck = now;
     auto stamp = utc(ui.rtc);
