@@ -10,7 +10,7 @@
 #include <esp_system.h>
 #include <driver/rtc_io.h>
 #include <freertos/FreeRTOS.h>
-#include <freertos/queue.h>
+#include <freertos/portmacro.h>
 #include <TouchDrvGT911.hpp>
 #include <Wire.h>
 #include <utilities.h>
@@ -48,11 +48,15 @@ struct TouchPort {
 uint8_t touchAddress = 0;
 
 PowerButton button;
-struct Edge { uint32_t time; bool down; };
-StaticQueue_t edgeQueue;
-uint8_t edgeStorage[16 * sizeof(Edge)];
-QueueHandle_t edges;
-std::atomic<bool> overflow{false};
+ButtonEdges edges;
+portMUX_TYPE edgeMux = portMUX_INITIALIZER_UNLOCKED;
+
+bool keyPending() {
+    portENTER_CRITICAL(&edgeMux);
+    const bool pending = edges.pending();
+    portEXIT_CRITICAL(&edgeMux);
+    return pending;
+}
 
 // Keep this IRAM routine local. A weak inline copy can put the Xtensa
 // literal pool beyond L32R range at link time.
@@ -63,26 +67,37 @@ void IRAM_ATTR wakeFromISR(TaskHandle_t target) {
 }
 
 void IRAM_ATTR buttonEdge() {
-    Edge event{millis(), digitalRead(BUTTON_1) == LOW};
-    if (!xQueueSendFromISR(edges, &event, nullptr))
-        overflow.store(true, std::memory_order_relaxed);
-    wakeFromISR(LoopWake::owner);
+    portENTER_CRITICAL_ISR(&edgeMux);
+    const bool down = digitalRead(BUTTON_1) == LOW;
+    const auto now = millis();
+    const bool wake = !edges.pending();
+    edges.push(now, down);
+    portEXIT_CRITICAL_ISR(&edgeMux);
+    if (wake) wakeFromISR(LoopWake::owner);
 }
 
-// Replay both edges of a press even if an EPD waveform blocked the application.
+// The loop owns the state machine. Take the fallback pin sample with
+// an empty queue under the same lock so it cannot overtake an older IRQ.
 PowerButton::Action pollButton() {
-    if (overflow.exchange(false)) {
-        xQueueReset(edges);
-        button.reset(digitalRead(BUTTON_1) == LOW, millis());
-        return PowerButton::None;
-    }
-    Edge e;
-    while (xQueueReceive(edges, &e, 0)) {
-        const auto action = button.update(!e.down, e.time);
-        button.update(e.down, e.time);
+    for (;;) {
+        ButtonEdges::Burst b;
+        portENTER_CRITICAL(&edgeMux);
+        const bool lost = edges.overflowed();
+        if (lost) edges.clear();
+        if (!edges.pop(b)) {
+            const bool down = digitalRead(BUTTON_1) == LOW;
+            const auto now = millis();
+            portEXIT_CRITICAL(&edgeMux);
+            if (lost) {
+                button.reset(down, now);
+                return PowerButton::None;
+            }
+            return button.update(down, now);
+        }
+        portEXIT_CRITICAL(&edgeMux);
+        const auto action = button.replay(b.first, b.last, b.down, b.toggled);
         if (action != PowerButton::None) return action;
     }
-    return button.update(digitalRead(BUTTON_1) == LOW, millis());
 }
 bool touchReady = false;
 bool wasTouched = false;
@@ -135,7 +150,6 @@ bool Input::begin(TwoWire &wire, bool busReady, int width, int height)
     if (samplerDisabled) Serial.println("[INPUT] Capture disabled after I2C timeout");
     rtc_gpio_deinit(gpio_num_t(BUTTON_1));
     pinMode(BUTTON_1, INPUT_PULLUP);
-    edges = xQueueCreateStatic(16, sizeof(Edge), edgeStorage, &edgeQueue);
     button.reset(digitalRead(BUTTON_1) == LOW, millis());
     attachInterrupt(digitalPinToInterrupt(BUTTON_1), buttonEdge, CHANGE);
 
@@ -243,13 +257,13 @@ void Input::endCapture(GestureReader &reader, bool sameView, bool safeTap) {
         inhibitCapture = StuckSampler;
         esp_restart();
     }
-    const bool keyIdle = !overflow.load() && !uxQueueMessagesWaiting(edges) &&
+    const bool keyIdle = !keyPending() &&
                          digitalRead(BUTTON_1) != LOW;
     captured.finish(reader, sameView && keyIdle, safeTap);
 }
 
 uint32_t Input::nextWaitMs(uint32_t now) {
-    if (captured.pending() || overflow.load() || uxQueueMessagesWaiting(edges) || touchPending.load()) return 0;
+    if (captured.pending() || keyPending() || touchPending.load()) return 0;
     const uint32_t fallback = touchReady
         ? Deadline::after(now, previousPoll, wasTouched ? PollIntervalMs : pollIntervalMs)
         : UINT32_MAX;
