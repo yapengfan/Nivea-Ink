@@ -25,7 +25,7 @@ This page explains how Nivea Ink is put together for developers. For installatio
                                              ▼
 ┌──────────────────────────── LILYGO H716 ───────────────────────────┐
 │  NimBLE server → receiver → cache/projection → pages → e-paper     │
-│  GT911 touch / PCF8563 RTC / 960×540 4-level panel                 │
+│  GT911 touch / PCF8563 RTC / 960×540 4-bit panel                   │
 └────────────────────────────────────────────────────────────────────┘
 ```
 

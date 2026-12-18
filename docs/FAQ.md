@@ -38,17 +38,11 @@ Nivea Ink's original code and documentation are released under the **MIT License
 
 ## Where are the downloads?
 
-Download the current [Nivea Ink V0.40.1 release](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.40.1):
-
-- `Nivea-Ink-H716-Firmware.bin`
-- `Nivea-Ink-Windows-Bridge.zip`
-- `SHA256SUMS.txt`
-
-The historical V0.39 release is not the current package. Build from [source](BUILD_FROM_SOURCE.md) if you prefer, or need a full firmware image for a blank board.
+The [V0.45 release](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45) contains `Nivea-Ink-V0.45-source.zip`, `Nivea-Ink-Windows-Bridge.zip` and `SHA256SUMS.txt`. The original application binary includes local paths and is retained in a private archive. See [build instructions](BUILD_FROM_SOURCE.md).
 
 ## Is the firmware asset a full factory image?
 
-No. It is an application image for app0 `0x10000`. It is intended for an H716 with a compatible Nivea Ink bootloader/partition layout. A blank/factory board needs a full source build/flash; see [Installation](INSTALLATION.md#firmware-flash).
+The validated build targets the existing H716 app0 layout. Confirm the slot before writing. See [Installation](INSTALLATION.md#firmware-flash).
 
 ## Do I need to erase the whole flash to update?
 

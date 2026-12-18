@@ -17,22 +17,14 @@ Start here if you want to **use** Nivea Ink. Developer and maintainer material i
 
 ## Download status
 
-Nivea Ink V0.40.1 is published as the current public release: [Nivea Ink V0.40.1](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.40.1).
-
-- `Nivea-Ink-H716-Firmware.bin` — BLE-FIX-01 application image for app0 `0x10000`;
-- `Nivea-Ink-Windows-Bridge.zip` — Bridge source, scripts, requirements and examples;
-- `SHA256SUMS.txt` — checksums for both binary assets.
-
-The historical V0.39 release is preserved but is not the current package. See [Release identity](RELEASES.md).
+[Nivea Ink V0.45](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45) provides the source snapshot, Windows BLE Bridge ZIP and SHA-256 manifest. The validated H716 BIN contains local build paths and is archived privately. [Build instructions](BUILD_FROM_SOURCE.md) and [release identities](RELEASES.md) describe the application image.
 
 ## Project status
 
-- H716 firmware: **BLE-FIX-01** application image.
-- Windows Bridge: BLE production stack with background task and recovery.
-- Validated data: Codex quota/usage/feed, Windows Music, Open-Meteo Weather, RSS News, ICS Calendar, GitHub public repositories.
-- Hardware: **H716 only**; other boards are not claimed compatible.
-- The release firmware asset is app-only; a blank board needs a full source build/flash.
-- The current launcher requires Codex CLI to be installed.
+- The H716 runs `9f312c7` with Windows BLE Bridge 0.1.14 (`e3b1ac8`).
+- The [V0.45 baseline](baselines/Nivea-Ink-Project-Baseline-v0.45.md) covers all 13 pages, BLE, partial refresh, power and battery controls.
+- [Functional acceptance and performance evidence](verification/PERF-01-13-V0.45.md) separate host measurements, on-device observations and remaining hardware work.
+- The launcher requires the Codex CLI. Existing PERF-01～04 installations should check [updater compatibility](../bridge/Bridge/README-UPDATE.md) before changing files.
 
 ## Developers
 
@@ -48,8 +40,8 @@ The historical V0.39 release is preserved but is not the current package. See [R
 
 These materials are for maintainers and project history. They are not required for normal installation.
 
-- [Engineering handoff](HANDOFF.md) — architecture, runtime identity, operational boundaries and authorization rules.
-- [Project baseline V0.44](baselines/Nivea-Ink-Project-Baseline-v0.44.md) — long-form current-state snapshot.
+- [Historical engineering handoff](HANDOFF.md) — architecture, runtime identity, operational boundaries and authorization rules.
+- [Project baseline V0.44](baselines/Nivea-Ink-Project-Baseline-v0.44.md) — previous baseline preserved for comparison.
 - [Release identity index](RELEASES.md) — firmware/Bridge release identities and historical artifacts.
 - [Verification reports](verification/) — BLE, UI, Calendar, FOCUS, NIVEA and related acceptance records.
 - [BLE collaboration provenance](verification/BLE-COLLABORATION-PROVENANCE-01.md) — verified historical Git provenance for maintainers.

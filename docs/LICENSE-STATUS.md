@@ -20,10 +20,8 @@ If the exact boundary of `firmware/LICENSE` is later clarified, update this page
 
 ## Release status
 
-- **V0.40.1 is the current public release**, tagged at the MIT-license/public-documentation commit.
-- The attached `Nivea-Ink-H716-Firmware.bin`, `Nivea-Ink-Windows-Bridge.zip` and `SHA256SUMS.txt` are the unchanged V0.40 binary artifacts; they were not rebuilt for the license release.
-- The earlier public tag `nivea-ink-v0.40` remains immutable and points to the pre-license documentation commit. The current release uses the newer `nivea-ink-v0.40.1` tag so that the repository tag, MIT LICENSE and public documentation are consistent.
-- V0.39 remains a historical release and does not establish the current license.
+- [V0.45](RELEASES.md) provides the accepted sources and a Windows Bridge deployment ZIP. The original firmware binary remains in the private archive. Third-party terms still apply.
+- V0.40.1 was the MIT-license and public documentation release. It retained V0.40 binaries. The original V0.40 and V0.39 tags remain historical records.
 
 ## Third-party components
 

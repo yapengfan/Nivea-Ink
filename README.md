@@ -6,8 +6,8 @@ Nivea Ink turns a 4.7-inch electronic-paper display into a quiet, always-visible
 
 This repository contains the H716 firmware, the Windows Bridge, the JSON V1.0 data protocol, hardware assets, and user/developer documentation.
 
-> **Project status:** Nivea Ink 1.0 core features and BLE deployment have been validated on the H716. The Windows Bridge and firmware are usable; long-term reliability, power/battery, enclosure design, and some SYSTEM-page diagnostics remain in progress.
->
+> **V0.45** · H716 firmware `9f312c7` and Windows BLE Bridge `e3b1ac8` passed functional acceptance. See the [project baseline](docs/baselines/Nivea-Ink-Project-Baseline-v0.45.md) and [measurements](docs/verification/PERF-01-13-V0.45.md).
+
 > **License:** Nivea Ink's original code and documentation are released under the MIT License (Copyright 2026 Yapeng Fan). Third-party components keep their own licenses; `firmware/LICENSE` (GPLv3) and third-party font/library terms are not relicensed by MIT. See [License status](docs/LICENSE-STATUS.md).
 
 ## What it does
@@ -23,7 +23,7 @@ This repository contains the H716 firmware, the Windows Bridge, the JSON V1.0 da
 | GitHub | Public repositories, latest commit/release information and activity |
 | SYSTEM pages | Device, connection, hardware, display and maintenance diagnostics |
 
-Everything is rendered on a 960 × 540 four-level grayscale e-paper panel. The H716 only receives data over BLE; the Windows computer does the internet access.
+Everything is rendered on a 960 × 540 4-bit grayscale e-paper panel. The H716 only receives data over BLE; the Windows computer does the internet access.
 
 ## Design principles
 
@@ -60,7 +60,7 @@ Validated target:
 | Board | LILYGO T5-4.7-S3 **H716** |
 | MCU | ESP32-S3 |
 | Flash / PSRAM | 16 MiB / 8 MiB |
-| Display | 4.7-inch e-paper, 960 × 540, 4-level grayscale |
+| Display | 4.7-inch e-paper, 960 × 540, 4-bit grayscale |
 | Touch | GT911 |
 | RTC | PCF8563 |
 | PC connection | USB-C data cable + Bluetooth LE |
@@ -72,24 +72,19 @@ Only the H716 is validated. Other ESP32 boards, other e-paper panels, and other 
 Before you start, prepare a Windows 10/11 PC with Bluetooth LE, Python 3.11+ (3.12 recommended), and the official Codex CLI discoverable as `codex.cmd`/`codex.exe`. The current launcher requires the CLI even if you do not use every Codex page.
 
 1. **Get the hardware:** a LILYGO T5-4.7-S3 H716 and a USB-C **data** cable.
-2. **Install the firmware:** download `Nivea-Ink-H716-Firmware.bin` from the [V0.40.1 release](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.40.1) (application image at `0x10000`) or build from source. See [Installation](docs/INSTALLATION.md).
-3. **Install the Bridge:** download and extract `Nivea-Ink-Windows-Bridge.zip`, then run its setup script. Python 3.11+ is required; 64-bit Python 3.12 is recommended.
+2. **Install the firmware:** [build from source](docs/BUILD_FROM_SOURCE.md) and check the [H716 flash layout](docs/INSTALLATION.md#firmware-flash). Existing installations should preserve pairing and configuration.
+3. **First-time Bridge installation:** download and extract `Nivea-Ink-Windows-Bridge.zip`, then run its setup script. Python 3.11+ is required; 64-bit Python 3.12 is recommended.
 4. **Pair the device:** in Windows Bluetooth settings, add **Nivea-Ink**.
-5. **Configure data sources:** copy the provided examples into `%LOCALAPPDATA%\NiveaInk\Bridge`, create the local pairing key, and start the Bridge task.
+5. **First installation only:** copy the provided examples into `%LOCALAPPDATA%\NiveaInk\Bridge`, create the local pairing key, and start the Bridge task.
 6. **Enjoy:** the H716 switches from the boot screen to live data after the first BLE sync.
 
 Detailed instructions: [Getting started](docs/GETTING_STARTED.md) · [Installation](docs/INSTALLATION.md) · [Configuration](docs/CONFIGURATION.md).
 
 ## Downloads
 
-Nivea Ink V0.40.1 is published as the current public release:
+[Nivea Ink V0.45](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45) includes the accepted source snapshot (`Nivea-Ink-V0.45-source.zip`), the Windows deployment package (`Nivea-Ink-Windows-Bridge.zip`) and `SHA256SUMS.txt`. The original H716 binary contains local compiler paths and stays in the maintenance archive. [Release identities](docs/RELEASES.md) include the accepted image digest.
 
-- [Nivea Ink V0.40.1 release](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.40.1)
-- `Nivea-Ink-H716-Firmware.bin` — BLE-FIX-01 application image for app0 `0x10000`
-- `Nivea-Ink-Windows-Bridge.zip` — Bridge source, scripts, requirements and examples
-- `SHA256SUMS.txt` — checksums for both binary assets
-
-The historical V0.39 release remains available but predates the current BLE/UI work. See [Release identity](docs/RELEASES.md) and [License status](docs/LICENSE-STATUS.md).
+For the supported PERF-01～04 Bridge upgrade, follow [the updater instructions](bridge/Bridge/README-UPDATE.md) before setup. Keep existing data, pairing and scheduled tasks.
 
 ## Screenshots
 
@@ -128,16 +123,16 @@ docs/                    user guides, developer docs, images and maintainer reco
 
 Validated:
 
-- H716 BLE-FIX-01 boot, encrypted BLE pairing, BLE reconnect and seven data modules.
+- H716 boot, encrypted BLE pairing, reconnect and data sync, partial display updates, GPIO21 shutdown and wake, battery display and SYSTEM pages.
 - Windows Bridge BLE production mode, single-instance background task, recovery and login startup.
 - Codex quota/usage/feed, Windows Music, Open-Meteo weather, RSS news, ICS calendar and GitHub public repository discovery.
 - Open Sans UI font and the Overview, Music, Today, Calendar and Focus page pass.
 
 Not yet claimed:
 
-- Long-term reliability, battery/energy, final enclosure, and every SYSTEM diagnostic field.
+- Long-term RTC stability, battery calibration, board current, runtime and enclosed thermal performance.
 - Compatibility with boards other than the H716.
-- A full factory-image flash path for a completely blank board; the release image is an **application image**. See [Installation](docs/INSTALLATION.md#firmware-flash).
+- A full factory-image flash path for a completely blank board; the validated build is an **application image**. See [Installation](docs/INSTALLATION.md#firmware-flash).
 
 ## Contributing
 

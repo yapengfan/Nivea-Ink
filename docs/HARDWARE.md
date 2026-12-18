@@ -10,7 +10,7 @@ Nivea Ink is developed and validated for **one** board:
 | MCU | ESP32-S3R8 |
 | Flash | 16 MiB |
 | PSRAM | 8 MiB (OPI) |
-| Display | 4.7-inch e-paper, 960 × 540, 4-level grayscale |
+| Display | 4.7-inch e-paper, 960 × 540, 4-bit grayscale |
 | Touch | GT911 capacitive touch |
 | RTC | PCF8563 |
 | PC link | USB-C data + Bluetooth LE |

@@ -1,5 +1,26 @@
 # 发布件与交付身份索引
 
+## V0.45 · 2026-12-18
+
+[GitHub Release](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45) · [完整基线](baselines/Nivea-Ink-Project-Baseline-v0.45.md) · [性能及验收](verification/PERF-01-13-V0.45.md)
+
+正式分支 `main`。标签 `nivea-ink-v0.45` 包含发布文档。设备运行 `9f312c7`，Windows BLE Bridge 0.1.14 运行 `e3b1ac8`。已验收版本以提交及摘要为准。
+
+| 文件 | 用途 | SHA-256 |
+| --- | --- | --- |
+| `Nivea-Ink-V0.45-source.zip` | 公开，验收构建源码快照 | `18d7295c274a1bf053e06fb4734a9369b989709a018299f961fc08363cb9c885` |
+| `Nivea-Ink-Windows-Bridge.zip` | 公开，原部署包 | `a9cc548369055217d25617289c6b386fd204a678f625dfc2e4aa4922ec7c11e4` |
+| `H716-PERF-FINAL-FIX-01.bin` | 本机维护，5,846,704 B 应用 | `ad91e8f104a420385edf19cb9dc30919e408e5004b16d4ce20cca0c9149addb9` |
+| `9f312c7-app0.bin` | 本机维护，6,553,600 B 已验收整槽 | `77e256db73592a8c09730ff275209ba72bfce3af980f341e009a17380d1c1154` |
+
+`SHA256SUMS.txt` 覆盖两个指定 ZIP。GitHub 自动生成的标签源码包含更新后的文档，文件摘要不同。验收源码快照中的旧下载说明以标签对应的[安装文档](INSTALLATION.md)为准。原 BIN 内嵌本机编译路径，连同 ELF、MAP、回退镜像和现场日志在本地独立归档。V0.44 原基线[保留在此](baselines/Nivea-Ink-Project-Baseline-v0.44.md)。
+
+---
+
+## 历史记录 · V0.40 系列
+
+以下版本和“当前”均指记录当日。
+
 日期：2026-12-08
 
 仓库：`yapengfan/Nivea-Ink`，BLE 生产分支 `ble-production-01`。

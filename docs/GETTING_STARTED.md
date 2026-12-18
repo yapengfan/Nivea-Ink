@@ -1,6 +1,6 @@
 # Getting started
 
-This guide gets a supported H716 and a Windows PC from “nothing installed” to a working Nivea Ink screen. The current public release is [Nivea Ink V0.40.1](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.40.1).
+This guide gets a supported H716 and a Windows PC from “nothing installed” to a working Nivea Ink screen. The current public release is [Nivea Ink V0.45](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45).
 
 ## 1. What you need
 
@@ -15,13 +15,9 @@ Only the H716 is validated. See [Hardware](HARDWARE.md) for the compatibility bo
 
 ## 2. Install the H716 firmware
 
-Download `Nivea-Ink-H716-Firmware.bin` from the [V0.40.1 release](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.40.1).
+Use the V0.45 [source build instructions](BUILD_FROM_SOURCE.md). The original accepted BIN is retained privately because it embeds local compiler paths. See [release identities](RELEASES.md) for the deployed image hash. Local rebuilds may differ.
 
-The current validated image is **BLE-FIX-01**, SHA-256:
-
-```text
-2fa28e73c256d0c1a2f69ac7405d79b150b1e1840f40449cdb91214f519697a6
-```
+Verify the active slot and partition boundaries before any write.
 
 The image is an **application image** and is written to app0 at `0x10000`. It is intended for an H716 that already has a compatible Nivea Ink bootloader/partition layout. A completely blank or factory board may need a full build/flash first; see [Installation](INSTALLATION.md#firmware-flash).
 
@@ -29,8 +25,10 @@ Keep the firmware and Bridge versions paired. After flashing, the H716 advertise
 
 ## 3. Install the Windows Bridge
 
+For a supported existing PERF-01～04 installation use [Update-Bridge.cmd](../bridge/Bridge/README-UPDATE.md) instead of the first-time setup and pairing steps below.
+
 1. Download and extract `Nivea-Ink-Windows-Bridge.zip` from the current release.
-2. Open the extracted `bridge\Bridge` directory.
+2. Open `Bridge` in the deployment ZIP. The full source tree uses `bridge\Bridge`.
 3. Run `setup.bat`. It creates a local `.venv` and installs the pinned Windows requirements.
    - If setup fails, install Python 3.11/3.12 and run `setup.bat` again.
    - Do not use an existing `.venv` copied from another computer.

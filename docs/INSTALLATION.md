@@ -1,37 +1,29 @@
 # Installation
 
-This guide installs the H716 firmware and Windows Bridge from the current public release, [Nivea Ink V0.40.1](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.40.1).
+Use the [V0.45 release](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45) with the [validated firmware and Bridge identities](RELEASES.md).
 
 ## 1. Release assets
 
-| Asset | Purpose |
+| File | Contents |
 | --- | --- |
-| `Nivea-Ink-H716-Firmware.bin` | H716 application image, BLE-FIX-01 |
-| `Nivea-Ink-Windows-Bridge.zip` | Windows Bridge source, setup and management scripts |
-| `SHA256SUMS.txt` | SHA-256 values for both assets |
+| `Nivea-Ink-V0.45-source.zip` | Accepted application and Bridge sources at `9f312c7`, including the Bridge code from `e3b1ac8` |
+| `Nivea-Ink-Windows-Bridge.zip` | Deployable Windows Bridge, setup, migration and management scripts |
+| `SHA256SUMS.txt` | SHA-256 hashes of the two named ZIPs |
 
-The project source and MIT license are also available at the release tag.
-
-Verify before flashing or running:
+Compare both files with the manifest before extraction.
 
 ```powershell
-Get-FileHash .\Nivea-Ink-H716-Firmware.bin -Algorithm SHA256
+Get-FileHash .\Nivea-Ink-V0.45-source.zip -Algorithm SHA256
 Get-FileHash .\Nivea-Ink-Windows-Bridge.zip -Algorithm SHA256
 ```
 
-The current validated firmware hash is:
-
-```text
-2fa28e73c256d0c1a2f69ac7405d79b150b1e1840f40449cdb91214f519697a6
-```
-
-If the file hash does not match, stop and re-download; do not flash a modified image.
+The original H716 application has embedded local paths and stays in the private maintenance archive. [Build from source](BUILD_FROM_SOURCE.md) for a new board. A local build can have a different hash.
 
 ## Firmware flash
 
 ### Scope
 
-`Nivea-Ink-H716-Firmware.bin` is an **application-only image** for app0 at `0x10000`. The validated use case is an H716 that already has a compatible Nivea Ink bootloader and partition layout.
+The validated build produces an **application-only image** for app0 at `0x10000`. The validated use case is an H716 that already has a compatible Nivea Ink bootloader and partition layout.
 
 A completely blank or factory H716 may not boot from the application image alone. For a first-time blank board, build the firmware from source and upload/flash the full PlatformIO target; see [BUILD_FROM_SOURCE.md](BUILD_FROM_SOURCE.md). Do not assume that the app-only image is a full factory image.
 
@@ -54,10 +46,10 @@ Get-PnpDevice -PresentOnly | Where-Object { $_.Class -in 'Ports','USB' } | Selec
 
 ### Write the application
 
-Replace `<PORT>` with your detected port:
+Verify that app0 is the selected slot, starts at `0x10000` and can hold your image. Back up the current application. Replace `<PORT>` and `<application.bin>` with your actual port and local build path.
 
 ```powershell
-python -m esptool --chip esp32s3 -p <PORT> write_flash 0x10000 .\Nivea-Ink-H716-Firmware.bin
+python -m esptool --chip esp32s3 -p <PORT> write_flash 0x10000 <application.bin>
 ```
 
 - **Do not** add `--erase-all` for a normal application update.
@@ -80,10 +72,14 @@ The H716 boots and advertises as **Nivea-Ink**. If the screen stays blank or boo
 - Python 3.11+ (64-bit Python 3.12 recommended). The installer creates an isolated `.venv`; do not reuse a `.venv` from another computer.
 - **Codex CLI** installed and discoverable as `codex.cmd` or `codex.exe`. The current launcher resolves it during startup; install the official Codex CLI even if you do not plan to use all Codex pages.
 
-### Extract and set up
+### Existing installation
+
+Only the matching PERF-01～04 installation supports this [in-place update and rollback](../bridge/Bridge/README-UPDATE.md). Extract to a separate directory and run `.\Update-Bridge.cmd -CheckOnly` inside `Bridge`. Stop on an identity mismatch. Skip first-time setup and key creation for an existing installation.
+
+### Extract and set up for a new installation
 
 1. Extract `Nivea-Ink-Windows-Bridge.zip`.
-2. Open `bridge\Bridge`.
+2. Open `Bridge` in the deployment ZIP or `bridge\Bridge` in the full source tree.
 3. Run:
 
 ```bat
@@ -201,6 +197,6 @@ Configuration, logs, DPAPI key and firmware are not removed by uninstalling the 
 
 ## Important limitations
 
-- The firmware release asset is app-only; a blank board needs the full source build/flash path.
+- The application image covers one slot only. A blank board needs the full source build/flash path.
 - The current launcher requires Codex CLI to be installed; this is a launcher dependency, not only a Codex-page feature.
 - The project is MIT-licensed for original code; third-party/GPLv3 material retains its own terms. See [LICENSE-STATUS.md](LICENSE-STATUS.md).

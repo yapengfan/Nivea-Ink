@@ -1,6 +1,6 @@
 # Build from source
 
-This page is for developers. Normal users should use a release asset or the prebuilt Bridge package.
+V0.45 provides firmware sources and a packaged Windows Bridge. Use the documentation at the release tag with the corresponding sources.
 
 ## Requirements
 
@@ -100,7 +100,7 @@ It reads the local production config and may query network sources; inspect it b
 
 ## Release packaging conventions
 
-- Firmware release asset: application image only, named `Nivea-Ink-H716-Firmware.bin`, with SHA-256.
+- V0.45 ships firmware source publicly. The private archive contains the accepted application image, ELF, MAP and SHA-256 manifest.
 - Bridge release: source, requirements, setup/start/manage scripts, examples and user docs; **never** include `.venv`, real configuration, logs, DPAPI files or output folders.
 - Generate a `SHA256SUMS.txt` from the actual files after packaging.
 - Keep firmware source commit and Bridge commit separate in release notes.

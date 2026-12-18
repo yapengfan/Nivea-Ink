@@ -1,5 +1,7 @@
 # Nivea Ink 工程交接
 
+> 本文保留 2026-12-08 的历史交接内容。现行版本见 [V0.45 基线](baselines/Nivea-Ink-Project-Baseline-v0.45.md) 与[发布索引](RELEASES.md)。
+
 日期：2026-12-08
 
 适用对象：新加入的 Codex、DSH 或其他协作者。开始任何修改前，请先读 [V0.40 基线](baselines/Nivea-Ink-Project-Baseline-v0.40.md)、本页和对应专项验收报告。
