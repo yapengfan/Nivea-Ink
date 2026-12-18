@@ -4,6 +4,12 @@
 #if defined(ARDUINO_ARCH_ESP32)
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <driver/rtc_io.h>
+#include <esp_sleep.h>
+#include <epd_driver.h>
+#include <utilities.h>
+#include "ble_server.h"
+#include "power_button.h"
 #endif
 #include "application.h"
 #include "display.h"
@@ -30,6 +36,12 @@ uint32_t displayFailedAt = 0, displayRetryDelay = 0;
 constexpr uint32_t DisplayRetryInitialMs = 1000, DisplayRetryMaxMs = 60000;
 uint32_t lastClockRead = 0, visibleRevision = 0;
 Page visiblePage = Page::Count;
+
+#if defined(ARDUINO_ARCH_ESP32)
+uint32_t lastBatterySample = 0, lastPanelOff = 0;
+Battery::Reading shownBattery;
+
+#endif
 
 void logLoopStack(const char *stage) {
 #if defined(ARDUINO_ARCH_ESP32)
@@ -84,6 +96,37 @@ void readClock(uint32_t now) {
     state.rtc = next;
     lastClockRead = now;
 }
+#if defined(ARDUINO_ARCH_ESP32)
+void shutdownDevice() {
+    constexpr auto key = gpio_num_t(BUTTON_1);
+    static_assert(BUTTON_1 == 21, "H716 wake button");
+    if (esp_sleep_enable_ext0_wakeup(key, 0) != ESP_OK) {
+        state.record("Wake configuration failed");
+        return;
+    }
+    const auto now = millis();
+    readClock(now);
+    syncFocusClock(now);
+    focus.tick(now, focusWall(now));
+    if (!focus.checkpoint(focusWall(now))) {
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
+        state.record("Focus save failed");
+        publishFocus(RefreshSource::FocusTick);
+        return;
+    }
+    // Called only between synchronous presentations. No new display or BLE poll follows.
+    BleServer::stopForSleep();
+    if (displayReady) epd_poweroff_all();
+    detachInterrupt(digitalPinToInterrupt(BUTTON_1));
+    ReleaseGuard release(millis());
+    while (!release.ready(digitalRead(BUTTON_1) == LOW, millis()))
+        delay(5);
+    rtc_gpio_pullup_en(key);
+    rtc_gpio_pulldown_dis(key);
+    esp_deep_sleep_start();
+}
+#endif
+
 void input(const InputEvent &event, uint32_t now) {
     Power::noteUserActivity(now);
     if (event.kind == InputKind::UserPressed) {
@@ -129,13 +172,19 @@ void present() {
         (!requestedSources && !state.refreshSources[index] &&
          visiblePage == pageId && visibleRevision == version))
         return;
-    if (navigation.page == Page::Device) {
+    // On diagnostics pages a fresh heap sample or refresh counter would turn
+    // an isolated battery change into a gray full-frame refresh. The application
+    // owns the last successful framebuffer until the next render.
+    const bool headerOnly = (pageId == Page::Device || pageId == Page::Maintenance) &&
+        requestedSources == uint16_t(RefreshSource::Battery) && !state.refreshSources[index] &&
+        visiblePage == pageId && visibleRevision == version && !BridgeClient::pendingPageChanges(pageId);
+    if (!headerOnly && navigation.page == Page::Device) {
         // Sample before display work boosts the CPU. Do not request an extra
         // refresh merely because power mode changes: refreshing itself wakes it.
         state.powerMode = Power::modeLabel();
         state.cpuMHz = getCpuFrequencyMhz();
     }
-    if (navigation.page == Page::Device || navigation.page == Page::Maintenance) {
+    if (!headerOnly && (navigation.page == Page::Device || navigation.page == Page::Maintenance)) {
         BridgeClient::sampleDiagnostics(state);
         state.memorySampled = true;
         state.internalMin = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -145,8 +194,13 @@ void present() {
         state.internalFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         state.spiramFree = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
-    reconcileDetails(navigation, state);
-    renderFrame();
+    if (headerOnly) {
+        auto canvas = display.canvas();
+        drawBatteryHeader(canvas, state.battery);
+    } else {
+        reconcileDetails(navigation, state);
+        renderFrame();
+    }
     display.plan(candidatePlan, visiblePage == pageId);
     if (candidatePlan.mode != LocalRefresh::Mode::Unchanged)
         Power::noteWork(millis());
@@ -176,6 +230,9 @@ void present() {
                       page, attempt, sources, partial ? "partial_mono" : "full",
                       partial ? candidatePlan.count : 0, partial ? candidatePlan.area : 0);
         const bool ok = partial ? display.refreshPartial(candidatePlan, timing) : display.refresh(&timing);
+#if defined(ARDUINO_ARCH_ESP32)
+        lastPanelOff = millis();
+#endif
         if (!ok) {
             Serial.printf("[PAGE] %s / failed attempt=%u successes=%u started=%u clear_ms=%u gray_ms=%u total_ms=%u\n",
                           page, attempt, state.refreshes, unsigned(timing.started),
@@ -214,6 +271,9 @@ void present() {
     }
     // The presenter and projection have one owner. BLE callbacks queue later
     // data, so this acknowledges only the model actually rendered above.
+#if defined(ARDUINO_ARCH_ESP32)
+    shownBattery = state.battery;
+#endif
     visiblePage = pageId;
     visibleRevision = version;
     requestedSources = 0;
@@ -237,6 +297,10 @@ void setup() {
     state.touchReady =
         Input::begin(Services::bus(), state.busReady, Display::Width, Display::Height);
     Power::begin(millis());
+#if defined(ARDUINO_ARCH_ESP32)
+    state.battery = Battery::sample();
+    lastBatterySample = millis();
+#endif
     state.art = &localArt();
     state.buildStamp = __DATE__ " " __TIME__;
     state.flashBytes = ESP.getFlashChipSize();
@@ -272,8 +336,23 @@ void loop() {
     }
     publishFocus();
     InputEvent event;
-    if (Input::poll(event))
+    if (Input::poll(event)) {
+#if defined(ARDUINO_ARCH_ESP32)
+        if (event.kind == InputKind::Shutdown) {
+            shutdownDevice();
+            return;
+        }
+#endif
         input(event, now);
+    }
+#if defined(ARDUINO_ARCH_ESP32)
+    if (Battery::due(now, lastBatterySample, lastPanelOff)) {
+        lastBatterySample = now;
+        state.battery = Battery::sample();
+        if (state.battery.needsRefresh(shownBattery))
+            requestedSources |= uint16_t(RefreshSource::Battery);
+    }
+#endif
     BridgeClient::poll(state, now);
     BridgeClient::pollCalendar(state, navigation, now);
     BridgeClient::flushPageChanges(state, now);

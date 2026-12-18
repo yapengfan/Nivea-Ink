@@ -1,7 +1,7 @@
 #pragma once
 
 namespace Firmware {
-constexpr char Version[] = "DISPLAY-BLE-CJK-01";
-constexpr char BootEvent[] = "Firmware DISPLAY-BLE-CJK-01 started";
-constexpr char Footer[] = "NIVEA INK / DISPLAY-BLE-CJK-01";
+constexpr char Version[] = "BATTERY-POWER-CONTROL-01";
+constexpr char BootEvent[] = "Firmware BATTERY-POWER-CONTROL-01 started";
+constexpr char Footer[] = "NIVEA INK / BATTERY-POWER-CONTROL-01";
 }

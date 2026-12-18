@@ -7,6 +7,7 @@
 #include <esp_heap_caps.h>
 #include "application.h"
 #include "input.h"
+#include "power_button.h"
 #include "power_manager.h"
 #include "display.h"
 #include "layout.h"
@@ -369,7 +370,52 @@ void saveFrame(const std::string &path, const uint8_t *pixels) {
     }
     assert(pgm.good());
 }
+void batteryAndButton() {
+    using namespace Battery;
+    assert(estimate(2499).percent == -1 && estimate(4351).percent == -1);
+    assert(estimate(3100).percent == 0 && estimate(4300).percent == 100);
+    for (int mv = 2501; mv <= 4350; ++mv)
+        assert(estimate(mv).percent >= estimate(mv - 1).percent && estimate(mv).percent <= 100);
+    assert(estimate(3450).level() == Level::Critical && estimate(3700).level() == Level::Low);
+    assert(Reading(3700,20).needsRefresh({3710,21}) && Reading(3450,5).needsRefresh({3470,6}));
+    assert(!Reading(3900,67).needsRefresh({3910,68}) && Reading(3890,66).needsRefresh({3910,68}));
+    assert(Reading().needsRefresh({3800,45}) && !Reading().needsRefresh({}));
+    int mv[11] = {1500,1900,1900,1901,1899,1900,1900,1900,1900,1900,2200};
+    assert(filter(mv).mv == 3800);
+    for (int i = 0; i < 4; ++i) mv[i] = 1700;
+    assert(filter(mv).percent == -1);
+    assert(!due(59999,0,0) && !due(60000,0,59900) && due(61400,0,59900));
+    assert(due(59999, UINT32_MAX, UINT32_MAX));
+    ReleaseGuard release(0);
+    assert(!release.ready(true, 1000) && !release.ready(false, 1079));
+    assert(!release.ready(true, 1080) && !release.ready(false, 1100) && release.ready(false, 1160));
+    PowerButton key;
+    key.reset(true,0);
+    assert(key.update(true,4000) == PowerButton::None);
+    key.update(false,4010);
+    key.update(false,4050);
+    key.update(true,4100);
+    key.update(false,4110);
+    assert(key.update(false,4180) == PowerButton::None);
+    key.update(true,4200);
+    key.update(true,4240);
+    key.update(false,4300);
+    assert(key.update(false,4340) == PowerButton::Section);
+    key.update(true,4500);
+    key.update(true,4540);
+    assert(key.update(true,6499) == PowerButton::None);
+    assert(key.update(true,6500) == PowerButton::Shutdown);
+    assert(key.update(true,9000) == PowerButton::None);
+    key.update(false,9100);
+    assert(key.update(false,9150) == PowerButton::None);
+    key.update(true,UINT32_MAX - 999);
+    key.update(true,UINT32_MAX - 900);
+    assert(key.update(true,1000) == PowerButton::Shutdown);
+    std::puts("PASS voltage curve/filter/faults, refresh thresholds, panel settling, wake suppression, debounce, short/long and wrap");
+}
+
 void pages(const char *folder) {
+    batteryAndButton();
     std::vector<uint8_t> mem(Canvas::FrameBytes);
     Canvas c(mem.data());
     Navigation n;
@@ -385,6 +431,25 @@ void pages(const char *folder) {
         std::fill(mem.begin(), mem.end(), 255);
         n.open(Page(i));
         drawPage(c, n, d);
+        auto original = mem;
+        for (auto reading : {Battery::estimate(4200), Battery::estimate(3700),
+                             Battery::estimate(3450), Battery::Reading{}}) {
+            auto before = mem;
+            d.battery = reading;
+            std::fill(mem.begin(), mem.end(), 255);
+            drawPage(c, n, d);
+            auto overlay = before;
+            Canvas overlayCanvas(overlay.data());
+            drawBatteryHeader(overlayCanvas, reading);
+            assert(overlay == mem);
+            LocalRefresh::Plan plan;
+            LocalRefresh::compare(plan, before.data(), mem.data(), true, LocalRefresh::MaxPartialPixels);
+            assert(plan.mode == LocalRefresh::Mode::Partial);
+            assert(std::equal(mem.begin() + 54 * 480, mem.end(), original.begin() + 54 * 480));
+            if (folder && reading.percent == 20 && !i)
+                saveFrame(std::string(folder) + "/battery-low.pgm", mem.data());
+        }
+        assert(mem == original);
         uint32_t hash = 2166136261u;
         for (auto v : mem)
             hash = (hash ^ v) * 16777619u;
@@ -392,6 +457,21 @@ void pages(const char *folder) {
         hashes.push_back(hash);
         if (folder) saveFrame(std::string(folder) + "/" + std::to_string(i) + ".pgm", mem.data());
     }
+    n.open(Page::Hardware);
+    for (int row = 0; row < 7; ++row) assert(interact(n, {GestureKind::Up, 0, 0}, d));
+    d.battery = Battery::estimate(3700);
+    std::fill(mem.begin(), mem.end(), 255);
+    drawPage(c, n, d);
+    if (folder) saveFrame(std::string(folder) + "/battery-hardware.pgm", mem.data());
+    auto low = mem;
+    d.battery = Battery::estimate(3450);
+    std::fill(mem.begin(), mem.end(), 255);
+    drawPage(c, n, d);
+    LocalRefresh::Plan batteryPlan;
+    LocalRefresh::compare(batteryPlan, low.data(), mem.data(), true, LocalRefresh::MaxPartialPixels);
+    assert(batteryPlan.mode == LocalRefresh::Mode::Partial);
+    std::puts("PASS battery-only partial plans on 13 pages and scrolled Hardware");
+    d.battery = {};
     n.open(Page::Overview);
     std::fill(mem.begin(), mem.end(), 255);
     drawPage(c, n, d);

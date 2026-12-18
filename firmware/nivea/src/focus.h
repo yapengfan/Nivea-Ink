@@ -45,6 +45,7 @@ class Timer {
     void tick(uint32_t now, int64_t wall);
     bool command(Command action, uint32_t now, int64_t wall);
     View view() const;
+    bool checkpoint(int64_t wall);
 
   private:
     Record state_;

@@ -185,4 +185,24 @@ int main() {
     clocks();
     recovery();
     nvsAdapter();
+    Timer running(store);
+    failed = false;
+    running.restore(Read::Missing, {}, 0, Noon);
+    assert(running.command(Command::Start, 0, Noon));
+    running.tick(Minute, Noon + Minute);
+    assert(running.checkpoint(Noon + Minute));
+    Timer resumed(store);
+    resumed.restore(Read::Found, saved, 0, Noon + 4 * Minute);
+    assert(resumed.view().minutes == 41 && resumed.view().todayMinutes == 4);
+    assert(resumed.command(Command::Pause, 0, Noon + 4 * Minute));
+    assert(resumed.checkpoint(Noon + 4 * Minute));
+    resumed.restore(Read::Found, saved, 0, Noon + 8 * Minute);
+    assert(resumed.view().mode == Mode::Paused && resumed.view().minutes == 41);
+    failed = true;
+    assert(!resumed.checkpoint(Noon + 8 * Minute));
+    failed = false;
+    assert(running.checkpoint(NoWall));
+    resumed.restore(Read::Found, saved, 0, Noon);
+    assert(resumed.view().mode == Mode::Recovery);
+    std::puts("PASS sleep checkpoints: running, paused, failed write, invalid RTC");
 }

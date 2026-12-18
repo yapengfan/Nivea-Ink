@@ -2,7 +2,10 @@
 #include "services.h"
 
 #include <Arduino.h>
-#include <Button2.h>
+#include "power_button.h"
+#include <driver/rtc_io.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
 #include <TouchDrvGT911.hpp>
 #include <Wire.h>
 #include <utilities.h>
@@ -15,8 +18,34 @@ constexpr uint32_t PollIntervalMs = 50;
 constexpr uint8_t PointCountSlots = 16;  // The library transforms the reported four-bit count.
 
 TouchDrvGT911 touch;
-Button2 userButton;
-bool buttonPending = false;
+PowerButton button;
+struct Edge { uint32_t time; bool down; };
+StaticQueue_t edgeQueue;
+uint8_t edgeStorage[16 * sizeof(Edge)];
+QueueHandle_t edges;
+std::atomic<bool> overflow{false};
+
+void IRAM_ATTR buttonEdge() {
+    Edge event{millis(), digitalRead(BUTTON_1) == LOW};
+    if (!xQueueSendFromISR(edges, &event, nullptr))
+        overflow.store(true, std::memory_order_relaxed);
+}
+
+// Replay both edges of a press even if an EPD waveform blocked the application.
+PowerButton::Action pollButton() {
+    if (overflow.exchange(false)) {
+        xQueueReset(edges);
+        button.reset(digitalRead(BUTTON_1) == LOW, millis());
+        return PowerButton::None;
+    }
+    Edge e;
+    while (xQueueReceive(edges, &e, 0)) {
+        const auto action = button.update(!e.down, e.time);
+        button.update(e.down, e.time);
+        if (action != PowerButton::None) return action;
+    }
+    return button.update(digitalRead(BUTTON_1) == LOW, millis());
+}
 bool touchReady = false;
 bool wasTouched = false;
 uint32_t previousPoll = 0;
@@ -28,8 +57,11 @@ void IRAM_ATTR touchInterrupt() { touchPending.store(true, std::memory_order_rel
 
 bool Input::begin(TwoWire &wire, bool busReady, int width, int height)
 {
-    userButton.begin(BUTTON_1);
-    userButton.setPressedHandler([](Button2 &) { buttonPending = true; });
+    rtc_gpio_deinit(gpio_num_t(BUTTON_1));
+    pinMode(BUTTON_1, INPUT_PULLUP);
+    edges = xQueueCreateStatic(16, sizeof(Edge), edgeStorage, &edgeQueue);
+    button.reset(digitalRead(BUTTON_1) == LOW, millis());
+    attachInterrupt(digitalPinToInterrupt(BUTTON_1), buttonEdge, CHANGE);
 
     if (!busReady) {
         Serial.println("[INPUT] GT911 unavailable (I2C initialization failed)");
@@ -63,11 +95,10 @@ bool Input::begin(TwoWire &wire, bool busReady, int width, int height)
 
 bool Input::poll(InputEvent &event)
 {
-    userButton.loop();
-    if (buttonPending) {
-        buttonPending = false;
+    const auto action = pollButton();
+    if (action != PowerButton::None) {
         event = InputEvent{};
-        event.kind = InputKind::UserPressed;
+        event.kind = action == PowerButton::Shutdown ? InputKind::Shutdown : InputKind::UserPressed;
         return true;
     }
 

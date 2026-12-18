@@ -728,7 +728,22 @@ void life(Canvas &c, const Navigation &n, const ProductData &d) {
         focusPage(c, d.focus);
     }
 }
-constexpr int SystemHardwareFields = 12;
+void batteryHeader(Canvas &c, Battery::Reading b) {
+    char text[24] = "--";
+    if (b.percent >= 0) {
+        const char *alert = b.level() == Battery::Level::Critical ? "!! " :
+                            b.level() == Battery::Level::Low ? "! " : "";
+        std::snprintf(text, sizeof text, "%s%d%%", alert, b.percent);
+    }
+    uiNumber(c, {690, 18, 82, 26}, text, 18, Align::Right);
+    c.border({780, 23, 32, 16}, 0);
+    c.fill({812, 27, 3, 8}, 0);
+    if (b.percent > 0)
+        c.fill({783, 26, std::max(1, (26 * b.percent + 50) / 100), 10}, 0);
+    LocalRefresh::monochrome(c, {688, 16, 128, 32});
+}
+
+constexpr int SystemHardwareFields = 14;
 void systemPage(Canvas &c, const Navigation &n, const ProductData &d) {
     char buffer[128];
     switch (n.page) {
@@ -753,19 +768,28 @@ void systemPage(Canvas &c, const Navigation &n, const ProductData &d) {
         row(c, 4, u8"手机数据来源", d.phoneData ? u8"已有桥接快照" : u8"暂无数据");
         break;
     case Page::Hardware: {
-        char flash[32], psram[32];
+        char flash[32], psram[32], measured[40] = "--";
+        const auto b = d.battery;
+        if (b.percent >= 0)
+            std::snprintf(measured, sizeof measured, "%d%% / %d.%03d V", b.percent, b.mv / 1000, b.mv % 1000);
+        const char *level = b.level() == Battery::Level::Unknown ? u8"不可用" :
+                            b.level() == Battery::Level::Critical ? u8"极低电量" :
+                            b.level() == Battery::Level::Low ? u8"低电量" : u8"正常";
         std::snprintf(flash, sizeof flash, "%u MiB", d.flashBytes / 1048576u);
         std::snprintf(psram, sizeof psram, "%u MiB", d.psramBytes / 1048576u);
         const char *fields[] = {u8"画面面板", u8"电容触控", u8"实时时钟", u8"用户按键",
-            u8"I²C 总线", "MCU", "PCB", "Flash", "PSRAM", u8"外接传感器", u8"TF 存储", u8"电量监测"};
+            u8"I²C 总线", "MCU", "PCB", "Flash", "PSRAM", u8"外接传感器", u8"TF 存储", u8"电量估算 / 电压", u8"电池标称", u8"电量状态"};
         const char *values[] = {"ED047TC1 / 4.7 in", d.touchReady ? "GT911 / IRQ GPIO47" : u8"不可用",
             d.rtc.valid ? "PCF8563 / valid" : u8"时钟不可用", "IO21 / WORK · LIFE · SYSTEM",
             d.busReady ? u8"已初始化" : u8"不可用", "ESP32-S3", "H716 / V2.4",
-            d.flashBytes ? flash : "--", d.psramBytes ? psram : "--", u8"未接入", u8"未接入", "Not monitored"};
+            d.flashBytes ? flash : "--", d.psramBytes ? psram : "--", u8"未接入", u8"未接入", measured, "1000 mAh / 3.7 V", level};
         static_assert(sizeof(fields) / sizeof(*fields) == SystemHardwareFields, "Hardware field count");
         static_assert(sizeof(values) / sizeof(*values) == SystemHardwareFields, "Hardware value count");
-        for (int i = n.scroll; i < std::min(SystemHardwareFields, n.scroll + HardwareRows); ++i)
+        for (int i = n.scroll; i < std::min(SystemHardwareFields, n.scroll + HardwareRows); ++i) {
             row(c, i, fields[i], values[i], n.scroll);
+            if (i == 11 || i == 13)
+                LocalRefresh::monochrome(c, span(3, 5, Top + (i - n.scroll) * Row + 9, 34));
+        }
         break;
     }
     case Page::Display:
@@ -946,6 +970,11 @@ void ProductData::record(const char *message) {
     log[logCount++] = message;
 changed(Page::Maintenance, RefreshSource::Maintenance);
 }
+void drawBatteryHeader(Canvas &c, Battery::Reading reading) {
+    c.fill({688, 16, 128, 32}, 15);
+    batteryHeader(c, reading);
+}
+
 void drawPage(Canvas &c, const Navigation &n, const ProductData &d) {
     const auto &route = Routes[int(n.page)];
     const bool isOverview = n.page == Page::Overview;
@@ -957,6 +986,7 @@ void drawPage(Canvas &c, const Navigation &n, const ProductData &d) {
     wordmark.spacing = posterChrome ? 4 : 2;
     c.text(span(0, 3, 16, 31), "NIVEA INK", wordmark);
     uiLabel(c, span(4, 4, 20, 26), sectionName(route.section), Align::Right);
+    drawBatteryHeader(c, d.battery);
     rule(c, span(0, 8, 53, 1));
     if (posterChrome) {
         overviewCaption(c, {32, 65, 250, 20}, route.name);

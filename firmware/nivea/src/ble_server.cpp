@@ -521,6 +521,13 @@ void BleServer::setRequest(int first, int day, int offset) {
     setJsonValue(g_requestChar, out);
 }
 
+void BleServer::stopForSleep() {
+    if (!g_server) return;
+    NimBLEDevice::getAdvertising()->stop();
+    // The host stop disconnects peers. Preserve the bond store.
+    NimBLEDevice::deinit(false);
+}
+
 bool BleServer::connected() { return g_server && g_server->getConnectedCount() > 0; }
 bool BleServer::ready() { return g_server && g_rxChar && g_ackChar && g_requestChar; }
 

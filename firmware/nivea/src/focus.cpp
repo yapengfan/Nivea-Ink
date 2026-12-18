@@ -61,6 +61,12 @@ bool Timer::persist(Record &record, int64_t wall) {
     return !storageError_;
 }
 
+bool Timer::checkpoint(int64_t wall) {
+    // Do not overwrite an unreadable NVS record with the default idle state.
+    if (state_.mode == Mode::Ready) return true;
+    return persist(state_, wall);
+}
+
 void Timer::restore(Read status, const Record &record, uint32_t now, int64_t wall) {
     last_ = now;
     state_ = {};

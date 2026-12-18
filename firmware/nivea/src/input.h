@@ -4,7 +4,7 @@
 
 class TwoWire;
 
-enum class InputKind { UserPressed, TouchSample };
+enum class InputKind { UserPressed, Shutdown, TouchSample };
 
 struct TouchPoint {
     int16_t x;

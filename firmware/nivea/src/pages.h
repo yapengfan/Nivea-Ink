@@ -4,6 +4,7 @@
 #include "resources.h"
 #include "services.h"
 #include "focus.h"
+#include "battery.h"
 
 // Borrowed immutable snapshots. Producers retain storage until the next update.
 // -1 means unavailable; zero is a real, reportable value.
@@ -74,10 +75,11 @@ enum class RefreshSource : uint16_t {
     Boot = 1u << 0, Button = 1u << 1, Navigation = 1u << 2, Touch = 1u << 3,
     Rtc = 1u << 4, FocusTick = 1u << 5, FocusCommand = 1u << 6,
     SyncBatch = 1u << 7, Link = 1u << 8, CalendarRange = 1u << 9,
-    QuotaReset = 1u << 10, Maintenance = 1u << 11, Other = 1u << 12
+    QuotaReset = 1u << 10, Maintenance = 1u << 11, Other = 1u << 12, Battery = 1u << 13
 };
 
 struct ProductData {
+    Battery::Reading battery;
     Focus::View focus;
     NewsData news;
     ResetReading nextReset;
@@ -134,6 +136,7 @@ struct ProductData {
     }
     void record(const char *message);
 };
+void drawBatteryHeader(Canvas &, Battery::Reading);
 void drawPage(Canvas &canvas, const Navigation &nav, const ProductData &data);
 void reconcileDetails(Navigation &, const ProductData &);
 void rememberPresentedRows(Navigation &, const ProductData &);
