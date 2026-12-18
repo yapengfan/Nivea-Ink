@@ -389,12 +389,7 @@ void processMessage(const CompletedMessage &msg) {
 void BleServer::begin(Delivery delivery) {
     g_delivery = delivery;
 
-    // Give USB-CDC a brief window to enumerate so early boot logs are visible.
-    const uint32_t waitStart = millis();
-    while (!Serial && millis() - waitStart < 2000) {
-        delay(10);
-    }
-
+    // USB CDC is optional, including battery wake. Never gate advertising on a host.
     Serial.println("\n[BLE] Nivea Ink BLE Starting...");
     g_mutex = xSemaphoreCreateMutex();
 
