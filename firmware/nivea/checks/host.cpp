@@ -55,6 +55,8 @@ namespace Focus {
 Read load(Record &) { return Read::Missing; }
 bool save(const Record &) { ++focusWrites; return true; }
 }
+static Battery::Reading adcFixture;
+Battery::Reading Battery::sample() { return adcFixture; }
 TestSerial Serial;
 TestEsp ESP;
 uint32_t millis() { return ticks; }
@@ -1266,6 +1268,45 @@ void application(const char *folder) {
     assert(!BridgeClient::background.pending(Page::Overview));
     assert(!data.refreshSources[int(Page::Overview)]);
     std::puts("PASS refresh backoff, retained revision and automatic full redraw using the same buffer");
+
+    // On Overview the isolated reset path must leave the shown battery at 80.
+    adcFixture = {3990, 80};
+    ticks += 61000;
+    loop();
+    assert(data.battery.percent == 80);
+    data.nextReset = {900, 42, false};
+    data.changed(Page::Overview);
+    ticks += 2000;
+    loop();
+    adcFixture = {3980, 79};
+    data.nextReset.remainingMinutes = 41;
+    BridgeClient::background.touchReset(ticks);
+    ticks += 61000;
+    loop();
+    assert(data.battery.percent == 79 && !BridgeClient::background.pending(Page::Overview));
+    auto beforeBattery = data.refreshes;
+    adcFixture = {3970, 78};
+    ticks += 61000;
+    loop();
+    assert(data.battery.percent == 78 && data.refreshes == beforeBattery + 1);
+    std::puts("PASS 80->79 during reset tick, then 78 refreshes against the displayed 80");
+    send(InputKind::UserPressed, 0);
+    ticks += 2000;
+    loop();
+    const auto oldDraws = draws;
+    BridgeClient::background.touch(Sync::ComputerMusic, ticks);
+    const auto previousStart = data.nextAgendaAt;
+    data.nextAgendaAt = previousStart + 60000;
+    data.nextAgenda = "Upcoming";
+    data.nextAgendaTime = "09:00";
+    BridgeClient::background.touchUpcoming(previousStart, data.nextAgendaAt, ticks);
+    assert(BridgeClient::background.pending(Page::Today));
+    ++rtc.minute;
+    ticks += 500;
+    data.changed(Page::Today, RefreshSource::Rtc);
+    loop();
+    assert(draws == oldDraws + 1 && !BridgeClient::background.pending(Page::Today));
+    std::puts("PASS RTC and music crossing agenda boundary redraw TODAY with latest event");
 }
 } // namespace
 void uiTypography() {

@@ -7,6 +7,9 @@ class PageChanges {
     static constexpr uint32_t QuietMs = 850;
     static constexpr uint32_t MaxWaitMs = 5000;
 
+    void touchUpcoming(int64_t before, int64_t after, uint32_t now) {
+        if (before != after) touch(Calendar, now);
+    }
     void touchReset(uint32_t now) {
         const bool isolated = !pending(Page::Overview) || resetOnly_;
         touch(Page::Overview, now);

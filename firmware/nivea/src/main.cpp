@@ -37,11 +37,8 @@ constexpr uint32_t DisplayRetryInitialMs = 1000, DisplayRetryMaxMs = 60000;
 uint32_t lastClockRead = 0, visibleRevision = 0;
 Page visiblePage = Page::Count;
 
-#if defined(ARDUINO_ARCH_ESP32)
 uint32_t lastBatterySample = 0, lastPanelOff = 0;
 Battery::Reading shownBattery;
-
-#endif
 
 void logLoopStack(const char *stage) {
 #if defined(ARDUINO_ARCH_ESP32)
@@ -197,6 +194,7 @@ void present() {
     const auto renderStart = millis();
     static RtcReading shownClock{};
     Box dirty{0, 0, Canvas::Width, Canvas::Height};
+    bool drewBattery = false;
     const bool isolated = visiblePage == pageId && !requestedSources;
     if (isolated && pageId == Page::Overview && BridgeClient::resetOnlyPending() &&
         state.refreshSources[index] == uint16_t(RefreshSource::SyncBatch)) {
@@ -213,9 +211,11 @@ void present() {
         if (pageId != Page::Hardware) dirty = {688, 16, 128, 32};
         auto canvas = display.canvas();
         drawBatteryUpdate(canvas, navigation, state);
+        drewBattery = true;
     } else {
         reconcileDetails(navigation, state);
         renderFrame();
+        drewBattery = true;
     }
     const auto planStart = millis();
     display.plan(candidatePlan, visiblePage == pageId, dirty);
@@ -256,9 +256,7 @@ void present() {
                       page, attempt, sources, partial ? "partial_mono" : "full",
                       partial ? candidatePlan.count : 0, partial ? candidatePlan.area : 0);
         const bool ok = partial ? display.refreshPartial(candidatePlan, timing) : display.refresh(&timing);
-#if defined(ARDUINO_ARCH_ESP32)
         lastPanelOff = millis();
-#endif
         if (!ok) {
             Serial.printf("[PAGE] %s / failed attempt=%u successes=%u started=%u clear_ms=%u gray_ms=%u total_ms=%u\n",
                           page, attempt, state.refreshes, unsigned(timing.started),
@@ -297,9 +295,9 @@ void present() {
     }
     // The presenter and projection have one owner. BLE callbacks queue later
     // data, so this acknowledges only the model actually rendered above.
-#if defined(ARDUINO_ARCH_ESP32)
-    shownBattery = state.battery;
-#endif
+    // A minute tick must not acknowledge an unpainted one-point ADC change.
+    if (drewBattery)
+        shownBattery = state.battery;
     if (pageId == Page::Today) shownClock = state.rtc;
     visiblePage = pageId;
     visibleRevision = version;
@@ -379,14 +377,12 @@ void loop() {
 #endif
         input(event, now);
     }
-#if defined(ARDUINO_ARCH_ESP32)
     if (Battery::due(now, lastBatterySample, lastPanelOff)) {
         lastBatterySample = now;
         state.battery = Battery::sample();
         if (state.battery.needsRefresh(shownBattery))
             requestedSources |= uint16_t(RefreshSource::Battery);
     }
-#endif
     BridgeClient::poll(state, now);
     BridgeClient::pollCalendar(state, navigation, now);
     BridgeClient::flushPageChanges(state, now);

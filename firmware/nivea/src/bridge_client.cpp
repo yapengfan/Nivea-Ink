@@ -809,6 +809,7 @@ void poll(ProductData &ui, uint32_t now) {
         }
     }
     static int64_t lastResetClock = UnknownTime;
+    const auto previousNext = ui.nextAgendaAt;
     // Projection is current immediately. Only its physical presentation waits.
     if (changed) {
         if (view.update(ui, receiver, stamp, false))
@@ -816,11 +817,10 @@ void poll(ProductData &ui, uint32_t now) {
     } else if (stamp != lastResetClock) {
         if (view.updateReset(ui, receiver, stamp, false))
             changes.touchReset(now);
-        const auto previousNext = ui.nextAgendaAt;
         view.updateUpcoming(ui, receiver, stamp);
-        if (previousNext != ui.nextAgendaAt)
-            changes.touch(Calendar, now);
     }
+    // A non-calendar packet can also advance the upcoming event at the minute boundary.
+    changes.touchUpcoming(previousNext, ui.nextAgendaAt, now);
     if (state == Denied)
         usageObservation = UsageObservation{};
     if (view.updateUsageToday(ui, receiver, usageObservation, stamp)) {
