@@ -1,4 +1,5 @@
 #include "bridge_client.h"
+#include "services.h"
 #include "ble_server.h"
 #include "ble_packet.h"
 #include "pairing_config.h"
@@ -94,6 +95,12 @@ bool configure(char *line) {
     if (d.HasParseError() || !d.IsObject() || !d.HasMember("command")) {
         Serial.println("[CONFIG] invalid command");
         return false;
+    }
+    if (d["command"] == "rtc.recover") {
+        const bool ok = d.MemberCount() == 2 && d.HasMember("utc") && d["utc"].IsUint() &&
+                        Services::recoverRtc(d["utc"].GetUint(), cfg.rtcOffset);
+        Serial.println(ok ? "[RTC] readback OK; awaiting tick" : "[RTC] recovery rejected or failed");
+        return false; // Not a configuration write. Do not restart the device.
     }
     if (d["command"] == "calendar.get" || d["command"] == "calendar.set")
         return CalendarConfig::command(d, cfg, nvsReady, prefs,

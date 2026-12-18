@@ -1,22 +1,43 @@
 #include "services.h"
+#include "clock_format.h"
+#include "pcf_clock.h"
 
 #include <Arduino.h>
-#include <SensorPCF8563.hpp>
 #include <Wire.h>
 #include <utilities.h>
 
 namespace {
-constexpr unsigned RtcAddress = 0x51;
-SensorPCF8563 rtc;
-bool rtcReady = false;
+using PcfClock::State;
+constexpr uint8_t RtcAddress = 0x51;
+bool busReady = false;
+int64_t verifying = Sync::UnknownTime;
+uint32_t writtenAt = 0;
+
+State sample(RtcReading &out) {
+    out = {};
+    if (!busReady) return State::Io;
+    // SensorLib's getDateTime() does not expose partial reads. Use a single
+    // checked burst instead. A failed probe does not disable all later reads.
+    PcfClock::Block block{};
+    Wire.beginTransmission(RtcAddress);
+    Wire.write(uint8_t(0));
+    if (Wire.endTransmission(false) ||
+        Wire.requestFrom(RtcAddress, uint8_t(sizeof block)) != sizeof block)
+        return State::Io;
+    auto *raw = reinterpret_cast<uint8_t *>(&block);
+    for (unsigned i = 0; i < sizeof block; ++i) {
+        int next = Wire.read();
+        if (next < 0) return State::Io;
+        raw[i] = uint8_t(next);
+    }
+    return PcfClock::decode(block, out);
+}
 }
 
 bool Services::begin()
 {
-    const bool busReady = Wire.begin(BOARD_SDA, BOARD_SCL);
-    rtcReady = busReady && rtc.begin(Wire);
-    Serial.printf("[I2C] %s; [RTC] %s\n",
-                  busReady ? "ready" : "unavailable", rtcReady ? "ready" : "unavailable");
+    busReady = Wire.begin(BOARD_SDA, BOARD_SCL);
+    Serial.printf("[I2C] %s\n", busReady ? "ready" : "unavailable");
     return busReady;
 }
 
@@ -33,20 +54,49 @@ bool Services::responds(TwoWire &wire, unsigned address)
 
 RtcReading Services::readRtc()
 {
-    if (!rtcReady || !responds(Wire, RtcAddress) || !rtc.isClockIntegrityGuaranteed()) {
-        return {};
+    RtcReading r;
+    const State state = sample(r);
+    if (verifying != Sync::UnknownTime) {
+        // Do not publish a write as valid time until a subsequent tick.
+        const auto now = Sync::rtcUtc(r, 0);
+        if (now <= verifying) return {};
+        const auto elapsed = uint32_t(millis() - writtenAt);
+        if (now - verifying > elapsed + 1500LL || now - verifying + 1500 < elapsed) return {};
+        verifying = Sync::UnknownTime;
+        Serial.println("[RTC] recovery tick verified");
     }
+    static const char *const names[] = {"i2c", "stopped", "voltage-low", "invalid", "valid"};
+    static int previous = -1;
+    if (previous != int(state)) {
+        previous = int(state);
+        if (r.valid)
+            Serial.printf("[RTC] state=valid local=%04u-%02u-%02uT%02u:%02u:%02u\n",
+                          r.year, r.month, r.day, r.hour, r.minute, r.second);
+        else
+            Serial.printf("[RTC] state=%s\n", names[previous]);
+    }
+    return r;
+}
 
-    const auto time = rtc.getDateTime();
-    RtcReading reading;
-    reading.year = time.getYear();
-    reading.month = time.getMonth();
-    reading.day = time.getDay();
-    reading.hour = time.getHour();
-    reading.minute = time.getMinute();
-    reading.second = time.getSecond();
-    reading.valid = time.getDay() >= 1 && time.getDay() <= 31 &&
-                    time.getMonth() >= 1 && time.getMonth() <= 12 &&
-                    reading.hour < 24 && reading.minute < 60 && reading.second < 60;
-    return reading;
+bool Services::recoverRtc(uint32_t utc, int offset)
+{
+    // USB maintenance only. Never use a cached business packet as a time source.
+    RtcReading r;
+    uint8_t calendar[7];
+    if (!PcfClock::encode(utc, offset, calendar) || sample(r) != State::IntegrityLost)
+        return false;
+    // A partial transfer may have cleared VL alone. Fail closed even if the
+    // remaining old bytes happen to form a plausible date.
+    verifying = (int64_t(utc) + offset * 60) * 1000;
+    writtenAt = millis();
+    Wire.beginTransmission(RtcAddress);
+    Wire.write(uint8_t(0x02));
+    const size_t count = Wire.write(calendar, sizeof calendar);
+    if (Wire.endTransmission() || count != sizeof calendar || sample(r) != State::Valid)
+        return false;
+    const auto delta = Sync::rtcUtc(r, offset) - int64_t(utc) * 1000;
+    if (delta < 0 || delta > 1000) return false;
+    verifying = Sync::rtcUtc(r, 0);
+    writtenAt = millis();
+    return true;
 }

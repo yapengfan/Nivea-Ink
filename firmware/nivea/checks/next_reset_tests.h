@@ -71,6 +71,23 @@ inline void run() {
         view.update(ui, legacy, at);
         assert(ui.nextReset.localMinute == -1 && ui.usage.fiveHour == 37);
     }
+    // Weekly-only Pro snapshot replaces a previously valid five-hour clock.
+    Receiver shared;
+    assert(!strcmp(shared.accept(quota.data(), quota.size(), Quota, Origin::Bridge, at, true), "OK"));
+    view.update(ui, shared, at);
+    assert(ui.nextReset.remainingMinutes == 3);
+    const std::string weekly = R"({"type":"codex.quota","schemaVersion":1,"source":"computer",)"
+        R"("updatedAt":"2026-12-02T16:00:00Z","data":{"fiveHour":{"remainingPercent":null,"resetAt":null},)"
+        R"("weekly":{"remainingPercent":82,"resetAt":"2026-12-08T16:00:00Z"}}})";
+    assert(!strcmp(shared.accept(weekly.data(), weekly.size(), Quota, Origin::Bridge, at + 30000, true), "OK"));
+    view.update(ui, shared, at + 30000);
+    assert(ui.usage.weekly == 82 && ui.usage.fiveHour < 0 && ui.nextReset.localMinute == -1 &&
+           ui.nextReset.remainingMinutes == -1);
+    assert(!strcmp(shared.accept(replacement.data(), replacement.size(), Quota, Origin::Bridge,
+                                 at + 150000, true), "OK"));
+    view.update(ui, shared, at + 150000);
+    assert(ui.nextReset.remainingMinutes == 300);
+    std::puts("PASS dual window -> weekly only -> dual window, no invented reset.");
     std::puts("PASS next reset: UTC+8 midnight, minute ceiling, due without refill, RTC corrections, "
               "unchanged minute, stale/invalid, missing/null, NVS/SPIFFS host reboot and live replacement.");
 }

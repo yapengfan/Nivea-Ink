@@ -22,4 +22,5 @@ bool begin();
 TwoWire &bus();
 bool responds(TwoWire &wire, unsigned address);
 RtcReading readRtc();
+bool recoverRtc(uint32_t utc, int offsetMinutes);
 }
