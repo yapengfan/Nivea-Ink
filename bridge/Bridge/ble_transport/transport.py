@@ -743,6 +743,7 @@ class BleTransport:
             msg_id = self._msg_ids.next_id()
             effective_mtu = int(getattr(client, "mtu_size", 23) or 23)
             max_chunk = max(1, min(self.config.chunk_size, effective_mtu - 3 - HEADER_SIZE))
+            started = time.perf_counter()
             frames, crc32 = pack_chunks(msg_id, payload, max_chunk)
 
             loop = asyncio.get_running_loop()
@@ -767,6 +768,7 @@ class BleTransport:
                             ) from exc
                         raise BleConnectionError(f"BLE write failed for msgId={msg_id}: {exc}") from exc
 
+                written = time.perf_counter()
                 ack = await self._wait_for_ack(client, msg_id, ack_future, ack_timeout)
 
                 if ack.msg_id != msg_id or ack.length != len(payload):
@@ -783,6 +785,9 @@ class BleTransport:
                     last_ack_at=time.time(),
                     messages_sent=current.messages_sent + 1,
                 )
+                logger.debug("BLE perf bytes=%d frames=%d chunk=%d pack_write_ms=%.2f ack_wait_ms=%.2f",
+                             len(payload), len(frames), max_chunk, (written - started) * 1000,
+                             (time.perf_counter() - written) * 1000)
                 return ack
             finally:
                 self._pending_acks.pop(msg_id, None)

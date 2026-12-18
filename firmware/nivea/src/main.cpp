@@ -194,6 +194,7 @@ void present() {
         state.internalFree = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         state.spiramFree = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
+    const auto renderStart = millis();
     if (headerOnly) {
         auto canvas = display.canvas();
         drawBatteryHeader(canvas, state.battery);
@@ -201,6 +202,7 @@ void present() {
         reconcileDetails(navigation, state);
         renderFrame();
     }
+    const auto planStart = millis();
     display.plan(candidatePlan, visiblePage == pageId);
     if (candidatePlan.mode != LocalRefresh::Mode::Unchanged)
         Power::noteWork(millis());
@@ -209,6 +211,7 @@ void present() {
     const bool partial = candidatePlan.mode == LocalRefresh::Mode::Partial;
     const bool overviewUpdate = navigation.page == Page::Overview &&
                                 (visiblePage != Page::Overview || visibleRevision != version);
+    const auto overlayStart = millis();
     const auto previousPortrait = state.portraitIndex;
     // Compare with the currently displayed portrait first, so rotation never creates a refresh.
     if (candidatePlan.mode == LocalRefresh::Mode::Full && display.partialAvailable() &&
@@ -218,6 +221,13 @@ void present() {
         renderFrame();
     }
     const char *page = Routes[index].name;
+#if defined(ARDUINO_ARCH_ESP32)
+    const auto end = millis();
+    Serial.printf("[PERF] page=%s battery=%u render_ms=%u plan_ms=%u portrait_ms=%u heap=%u psram=%u\n",
+                  page, unsigned(headerOnly), unsigned(planStart - renderStart), unsigned(overlayStart - planStart),
+                  unsigned(end - overlayStart), unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                  unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+#endif
     if (candidatePlan.mode == LocalRefresh::Mode::Unchanged) {
         Serial.printf("[PAGE] %s / skip=unchanged sources=0x%x attempts=%u successes=%u skips=%u\n",
                       page, sources, refreshAttempts, state.refreshes, ++unchangedFrames);
@@ -287,10 +297,12 @@ void present() {
 } // namespace
 ProductData &Application::data() { return state; }
 void setup() {
+    const auto bootStart = millis();
     Serial.begin(115200);
     logLoopStack("setup_enter");
     BridgeClient::loadDisplayFaults(state);
     displayReady = display.begin();
+    const auto displayEnd = millis();
     state.localRefresh = display.partialAvailable();
     if (!displayReady) BridgeClient::recordDisplayFault(state);
     state.busReady = Services::begin();
@@ -317,10 +329,15 @@ void setup() {
     publishFocus();
     state.record(state.rtc.valid ? "RTC time valid" : "RTC time unavailable");
     logLoopStack("before_ble_init");
+    const auto bridgeStart = millis();
     BridgeClient::begin(state);
+    const auto bridgeEnd = millis();
     Power::update(millis());
     logLoopStack("after_ble_init");
     present();
+    Serial.printf("[PERF] boot display_ms=%u services_ms=%u bridge_ms=%u first_present_ms=%u setup_ms=%u\n",
+                  unsigned(displayEnd - bootStart), unsigned(bridgeStart - displayEnd),
+                  unsigned(bridgeEnd - bridgeStart), unsigned(millis() - bridgeEnd), unsigned(millis() - bootStart));
     logLoopStack("setup_complete");
 }
 void loop() {
