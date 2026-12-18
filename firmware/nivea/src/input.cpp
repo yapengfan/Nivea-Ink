@@ -3,6 +3,7 @@
 
 #include <Arduino.h>
 #include "power_button.h"
+#include "touch_power.h"
 #include <driver/rtc_io.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -12,12 +13,36 @@
 #include <atomic>
 
 namespace {
-constexpr uint8_t PrimaryAddress = 0x5d;
-constexpr uint8_t AlternateAddress = 0x14;
 constexpr uint32_t PollIntervalMs = 50;
 constexpr uint8_t PointCountSlots = 16;  // The library transforms the reported four-bit count.
 
 TouchDrvGT911 touch;
+// TouchDrvGT911::wakeup requires begin() and its sleep() discards the I2C
+// result. Keep the same register command, but verify ACK on the shared RTC bus.
+struct TouchPort {
+    TwoWire &wire;
+    void driveHigh() {
+        pinMode(TOUCH_INT, OUTPUT);
+        digitalWrite(TOUCH_INT, HIGH);
+    }
+    void driveLow() {
+        pinMode(TOUCH_INT, OUTPUT_OPEN_DRAIN);
+        digitalWrite(TOUCH_INT, LOW);
+    }
+    void release() { pinMode(TOUCH_INT, INPUT); }
+    void waitMs(unsigned ms) { delay(ms); }
+    void waitUs(unsigned us) { delayMicroseconds(us); }
+    bool responds(uint8_t address) { return Services::responds(wire, address); }
+    bool bind(uint8_t address) { return touch.begin(wire, address, BOARD_SDA, BOARD_SCL); }
+    void ackRelease() { touch.getPoint(); }
+    bool write(uint8_t address, const uint8_t *data, size_t length) {
+        wire.beginTransmission(address);
+        const size_t sent = wire.write(data, length);
+        return wire.endTransmission() == 0 && sent == length;
+    }
+};
+uint8_t touchAddress = 0;
+
 PowerButton button;
 struct Edge { uint32_t time; bool down; };
 StaticQueue_t edgeQueue;
@@ -68,12 +93,10 @@ bool Input::begin(TwoWire &wire, bool busReady, int width, int height)
         return false;
     }
 
-    // Match the diagnostic wake and address probe for the board's hardwired reset.
-    pinMode(TOUCH_INT, OUTPUT);
-    digitalWrite(TOUCH_INT, HIGH);
-    const uint8_t address = Services::responds(wire, PrimaryAddress) ? PrimaryAddress : AlternateAddress;
     touch.setPins(-1, TOUCH_INT);
-    touchReady = Services::responds(wire, address) && touch.begin(wire, address, BOARD_SDA, BOARD_SCL);
+    TouchPort port{wire};
+    touchAddress = TouchPower::wake(port);
+    touchReady = touchAddress != 0;
     if (!touchReady) {
         pinMode(TOUCH_INT, INPUT);
         Serial.println("[INPUT] GT911 unavailable");
@@ -89,7 +112,7 @@ bool Input::begin(TwoWire &wire, bool busReady, int width, int height)
                     irqMode == 0 || irqMode == 3 ? RISING : FALLING);
     touchPending = true;
     Serial.printf("[INPUT] GT911 IRQ pin=IO%d mode=%u\n", TOUCH_INT, unsigned(irqMode));
-    Serial.printf("[INPUT] GT911 ready at 0x%02X; IO%d configured\n", address, BUTTON_1);
+    Serial.printf("[INPUT] GT911 ready at 0x%02X; IO%d configured\n", touchAddress, BUTTON_1);
     return true;
 }
 
@@ -131,4 +154,17 @@ bool Input::poll(InputEvent &event)
 void Input::setLowPower(bool enabled)
 {
     pollIntervalMs = enabled ? 250 : PollIntervalMs;
+}
+
+// Called after shutdown is committed. The 80 ms button-release guard follows
+// this command, satisfying the >58 ms sleep-to-wake minimum even on a quick wake.
+void Input::prepareDeepSleep()
+{
+    if (!touchReady) return;
+    detachInterrupt(digitalPinToInterrupt(TOUCH_INT));
+    touchPending = false;
+    touchReady = false;
+    TouchPort port{Services::bus()};
+    if (!TouchPower::sleep(port, touchAddress))
+        Serial.println("[INPUT] GT911 sleep command not acknowledged");
 }

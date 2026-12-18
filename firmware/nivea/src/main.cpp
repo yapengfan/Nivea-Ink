@@ -115,6 +115,9 @@ void shutdownDevice() {
     BleServer::stopForSleep();
     if (displayReady) epd_poweroff_all();
     detachInterrupt(digitalPinToInterrupt(BUTTON_1));
+    // The release guard also leaves the GT911 asleep for at least 80 ms
+    // before an immediate EXT0 wake could reinitialize the shared I2C bus.
+    Input::prepareDeepSleep();
     ReleaseGuard release(millis());
     while (!release.ready(digitalRead(BUTTON_1) == LOW, millis()))
         delay(5);
