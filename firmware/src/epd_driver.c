@@ -1055,7 +1055,7 @@ static void IRAM_ATTR provide_out(OutputParams *params)
             memset(line, 255, EPD_WIDTH / 2);
         }
     }
-    vTaskDelay((const TickType_t )5);
+    // Last queue write copied the row. The feeder barrier still waits for epd_end_frame().
 
 }
 
