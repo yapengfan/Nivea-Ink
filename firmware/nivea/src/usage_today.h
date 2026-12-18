@@ -19,15 +19,9 @@ struct UsageObservation {
     }
 };
 
-inline UsageObservation parseUsageObservation(const char *body, size_t length) {
-    if (!body || !length || length > UsageTodayMaxBody || std::memchr(body, 0, length))
-        return {};
-    // Keep the common five-field response within a small task-stack arena.
-    alignas(void *) char arena[1024];
-    rapidjson::MemoryPoolAllocator<> pool(arena, sizeof arena);
-    rapidjson::Document json(&pool);
-    json.Parse<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag>(body, length);
-    if (json.HasParseError() || !json.IsObject() || json.MemberCount() != 5 ||
+template<class Json>
+inline UsageObservation usageObservationValue(const Json &json) {
+    if (!json.IsObject() || json.MemberCount() != 5 ||
         !json.HasMember("tokens") || !json["tokens"].IsUint64() ||
         json["tokens"].GetUint64() > 9007199254740991ULL ||
         !json.HasMember("source") || !json["source"].IsString() || json["source"] != "local" ||
@@ -43,5 +37,15 @@ inline UsageObservation parseUsageObservation(const char *body, size_t length) {
     if (day == UnknownTime || at == UnknownTime || at < day * Day || at >= (day + 1) * Day)
         return {};
     return {json["tokens"].GetInt64(), at, day * Day};
+}
+inline UsageObservation parseUsageObservation(const char *body, size_t length) {
+    if (!body || !length || length > UsageTodayMaxBody || std::memchr(body, 0, length))
+        return {};
+    // Keep the common five-field response within a small task-stack arena.
+    alignas(void *) char arena[1024];
+    rapidjson::MemoryPoolAllocator<> pool(arena, sizeof arena);
+    rapidjson::Document json(&pool);
+    json.Parse<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag>(body, length);
+    return json.HasParseError() ? UsageObservation{} : usageObservationValue(json);
 }
 } // namespace Sync

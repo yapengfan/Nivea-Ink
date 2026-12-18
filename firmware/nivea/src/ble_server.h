@@ -1,8 +1,9 @@
 #pragma once
 #include <cstddef>
 #include <stdint.h>
+namespace Sync { struct BlePacket; }
 namespace BleServer {
-using Delivery = bool (*)(const char *, size_t);
+using Delivery = bool (*)(Sync::BlePacket &);
 void begin(Delivery);
 void poll();
 uint32_t nextWaitMs(uint32_t now);
@@ -12,5 +13,4 @@ bool ready();
 uint32_t lastActivityMs();
 void setLowPower(bool lowPower);
 void setRequest(int first, int day, int offset);
-bool deliver(const char *, size_t);
 }

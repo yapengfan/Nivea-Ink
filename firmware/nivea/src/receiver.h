@@ -12,7 +12,11 @@ struct Allocator {
     void *Realloc(void *p, size_t oldSize, size_t n);
     static void Free(void *p);
 };
-using Pool = rapidjson::MemoryPoolAllocator<Allocator>;
+// Small snapshots should not retain RapidJSON's 64 KiB default chunk each.
+// Variable-size documents grow on demand, still in the same PSRAM allocator.
+struct Pool : rapidjson::MemoryPoolAllocator<Allocator> {
+    explicit Pool(size_t size = 4096) : rapidjson::MemoryPoolAllocator<Allocator>(size) {}
+};
 using Doc = rapidjson::GenericDocument<rapidjson::UTF8<>, Pool, Allocator>;
 using V = Doc::ValueType;
 enum Slot {
@@ -45,6 +49,9 @@ enum class Origin { Bridge, Local, Cache };
 enum class Quality { Empty, Live, Cached, Stale };
 const char *label(Quality);
 
+struct CalendarSnapshot;
+bool calendarSnapshotValue(const V &, CalendarSnapshot &);
+bool parseDocument(const char *, size_t, Doc &);
 const char *validate(const char *, size_t, Doc &, Slot &);
 struct Entry {
     std::unique_ptr<Doc> packet;
@@ -70,13 +77,15 @@ class Receiver {
                                : true;
     }
     const char *accept(const char *, size_t, Slot expected, Origin, int64_t now, bool online,
-                       bool sourceStale = false, bool *contentChanged = nullptr);
+                       bool sourceStale = false, bool *contentChanged = nullptr,
+                       std::unique_ptr<Doc> parsed = nullptr,
+                       void (*bindWeather)(const V &) = nullptr);
     Quality quality(Slot, int64_t now) const;
     Slot music(int64_t now) const;
     bool currentDay(Slot, int64_t now) const;
 
   private:
-    const char *acceptNews(const char *, size_t, Origin, int64_t, bool, bool *);
+    const char *acceptNews(std::unique_ptr<Doc>, Origin, int64_t, bool, bool *);
     int64_t newsObservation = UnknownTime;
     bool followWeather = false;
     std::string weatherProvider, weatherPlace, calendarSource;

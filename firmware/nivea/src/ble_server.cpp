@@ -11,7 +11,8 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
-#include <vector>
+#include <esp_heap_caps.h>
+#include "ble_packet.h"
 
 #include "ble_protocol.h"
 #include "ble_server.h"
@@ -35,7 +36,8 @@ struct ReassemblyState {
     uint16_t chunkTotal = 0;
     uint32_t totalLen = 0;
     uint32_t expectedCrc32 = 0;
-    std::vector<uint8_t> buffer;
+    Sync::Body buffer;
+    size_t used = 0;
 
     void reset() {
         active = false;
@@ -44,7 +46,8 @@ struct ReassemblyState {
         chunkTotal = 0;
         totalLen = 0;
         expectedCrc32 = 0;
-        buffer.clear();
+        buffer.reset();
+        used = 0;
     }
 };
 
@@ -53,7 +56,8 @@ struct CompletedMessage {
     uint16_t msgId = 0;
     uint16_t chunkTotal = 0;
     uint32_t expectedCrc32 = 0;
-    std::vector<uint8_t> payload;
+    Sync::Body payload;
+    size_t length = 0;
 };
 
 struct PendingAck {
@@ -238,7 +242,7 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
         if (xSemaphoreTake(g_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
             g_rx.reset();
             g_completed.ready = false;
-            g_completed.payload.clear();
+            g_completed.payload.reset();
             g_pendingAck.ready = false;
             g_connEvent.changed = true;
             g_connEvent.connected = true;
@@ -256,7 +260,7 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
         if (xSemaphoreTake(g_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
             g_rx.reset();
             g_completed.ready = false;
-            g_completed.payload.clear();
+            g_completed.payload.reset();
             g_pendingAck.ready = false;
             g_connEvent.changed = true;
             g_connEvent.connected = false;
@@ -295,8 +299,8 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
 class RxCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic *pCharacteristic) override {
         g_lastActivityMs = millis();
-        std::string raw = pCharacteristic->getValue();
-        const auto *bytes = reinterpret_cast<const uint8_t *>(raw.data());
+        const auto raw = pCharacteristic->getValue();
+        const auto *bytes = raw.data();
         const size_t len = raw.size();
 
         BlePoc::ChunkHeader hdr{};
@@ -325,7 +329,14 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
             g_rx.chunkTotal = hdr.chunkTotal;
             g_rx.totalLen = hdr.totalLen;
             g_rx.expectedCrc32 = hdr.crc32;
-            g_rx.buffer.reserve(hdr.totalLen);
+            g_rx.buffer.reset(static_cast<char *>(heap_caps_malloc(
+                hdr.totalLen + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)));
+            if (!g_rx.buffer) {
+                g_rx.reset();
+                queueErrorAckLocked(hdr.msgId, "receiver_busy_or_invalid");
+                xSemaphoreGive(g_mutex);
+                return;
+            }
         }
 
         if (!g_rx.active || hdr.msgId != g_rx.msgId || hdr.chunkTotal != g_rx.chunkTotal ||
@@ -347,9 +358,9 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
             return;
         }
 
-        if (g_rx.buffer.size() + chunkLen > g_rx.totalLen) {
+        if (g_rx.used + chunkLen > g_rx.totalLen) {
             Serial.printf("[BLE] Length overflow: buffered=%u chunk=%u total=%u\n",
-                          static_cast<unsigned>(g_rx.buffer.size()),
+                          static_cast<unsigned>(g_rx.used),
                           static_cast<unsigned>(chunkLen), static_cast<unsigned>(g_rx.totalLen));
             g_rx.reset();
             queueErrorAckLocked(hdr.msgId, "len_overflow");
@@ -357,13 +368,14 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
             return;
         }
 
-        g_rx.buffer.insert(g_rx.buffer.end(), chunkPayload, chunkPayload + chunkLen);
+        memcpy(g_rx.buffer.get() + g_rx.used, chunkPayload, chunkLen);
+        g_rx.used += chunkLen;
         g_rx.nextChunk++;
 
         if (g_rx.nextChunk == g_rx.chunkTotal) {
-            if (g_rx.buffer.size() != g_rx.totalLen) {
+            if (g_rx.used != g_rx.totalLen) {
                 Serial.printf("[BLE] Final length mismatch: got=%u expected=%u\n",
-                              static_cast<unsigned>(g_rx.buffer.size()),
+                              static_cast<unsigned>(g_rx.used),
                               static_cast<unsigned>(g_rx.totalLen));
                 g_rx.reset();
                 queueErrorAckLocked(hdr.msgId, "len_mismatch");
@@ -374,6 +386,8 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
                 g_completed.msgId = g_rx.msgId;
                 g_completed.chunkTotal = g_rx.chunkTotal;
                 g_completed.expectedCrc32 = g_rx.expectedCrc32;
+                g_completed.length = g_rx.used;
+                g_rx.buffer.get()[g_rx.used] = 0;
                 g_completed.payload.swap(g_rx.buffer);
                 g_completed.ready = true;
                 g_rx.reset();
@@ -389,9 +403,9 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
 PocServerCallbacks g_serverCallbacks;
 RxCallbacks g_rxCallbacks;
 
-void processMessage(const CompletedMessage &msg) {
+void processMessage(CompletedMessage &msg) {
     const uint32_t actualCrc =
-        mz_crc32(0, msg.payload.data(), static_cast<unsigned>(msg.payload.size()));
+        mz_crc32(0, reinterpret_cast<const mz_uint8 *>(msg.payload.get()), static_cast<unsigned>(msg.length));
     if (actualCrc != msg.expectedCrc32) {
         Serial.printf("[BLE] CRC32 mismatch msg=%u expected=0x%08lx actual=0x%08lx\n",
                       msg.msgId, static_cast<unsigned long>(msg.expectedCrc32),
@@ -400,29 +414,27 @@ void processMessage(const CompletedMessage &msg) {
         return;
     }
 
-    // Null-terminated copy for RapidJSON parsing and Serial printing.
-    std::string jsonStr(reinterpret_cast<const char *>(msg.payload.data()), msg.payload.size());
-
-    rapidjson::Document doc;
-    doc.Parse<rapidjson::kParseValidateEncodingFlag>(jsonStr.c_str(), jsonStr.size());
-    if (doc.HasParseError() || !doc.IsObject()) {
-        Serial.printf("[BLE] JSON parse failed msg=%u err=%d offset=%u\n", msg.msgId,
-                      static_cast<int>(doc.GetParseError()),
-                      static_cast<unsigned>(doc.GetErrorOffset()));
-        sendAckNotification(buildErrAck(msg.msgId, "json_parse_error"));
-        return;
-    }
-
-    const char *msgType = nullptr;
-    if (doc.HasMember("type") && doc["type"].IsString()) {
-        msgType = doc["type"].GetString();
-    }
-
-    if (!BleServer::deliver(jsonStr.data(), jsonStr.size())) {
+    try {
+        Sync::BlePacket packet;
+        if (!packet.parse(std::move(msg.payload), msg.length)) {
+            sendAckNotification(buildErrAck(msg.msgId, "json_parse_error"));
+            return;
+        }
+        const auto &d = *packet.doc;
+        if (!d.HasMember("type") || !d["type"].IsString() || d["type"].GetStringLength() > 64) {
+            sendAckNotification(buildErrAck(msg.msgId, "receiver_busy_or_invalid"));
+            return;
+        }
+        // Preserve the original transport identity before unwrapping. Success
+        // still means delivered to the existing queue, not merely CRC-valid.
+        const auto ack = buildOkAck(msg.msgId, msg.length, actualCrc, msg.chunkTotal, d["type"].GetString());
+        if (g_delivery && g_delivery(packet))
+            sendAckNotification(ack);
+        else
+            sendAckNotification(buildErrAck(msg.msgId, "receiver_busy_or_invalid"));
+    } catch (const std::bad_alloc &) {
         sendAckNotification(buildErrAck(msg.msgId, "receiver_busy_or_invalid"));
-        return;
     }
-    sendAckNotification(buildOkAck(msg.msgId, jsonStr.size(), actualCrc, msg.chunkTotal, msgType));
 }
 
 } // namespace
@@ -517,6 +529,7 @@ void BleServer::poll() {
         }
         if (g_completed.ready) {
             completed.ready = true;
+            completed.length = g_completed.length;
             completed.msgId = g_completed.msgId;
             completed.chunkTotal = g_completed.chunkTotal;
             completed.expectedCrc32 = g_completed.expectedCrc32;
@@ -553,10 +566,6 @@ void BleServer::poll() {
     }
     observeLink(millis(), connEvt.changed);
 
-}
-
-namespace BleServer {
-bool deliver(const char *data, size_t size) { return g_delivery && g_delivery(data, size); }
 }
 
 void BleServer::setRequest(int first, int day, int offset) {

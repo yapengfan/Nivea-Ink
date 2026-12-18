@@ -6,13 +6,8 @@
 #include <new>
 
 namespace CalendarEvents {
-inline bool readRange(const char *body, size_t size, Request key, Result &out) try {
-    if (!body || !size || size > MaxBody || std::memchr(body, 0, size))
-        return false;
-    Sync::Pool pool(MaxBody);
-    Sync::Doc d(&pool);
-    d.Parse<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag>(body, size);
-    if (d.HasParseError() || !d.IsObject() || d.MemberCount() != 11)
+inline bool readRangeValue(const Sync::V &d, Request key, Result &out) {
+    if (!d.IsObject() || d.MemberCount() != 11)
         return false;
     const auto match = [&](const char *k, int value) {
         return d.HasMember(k) && d[k].IsInt() && d[k].GetInt() == value;
@@ -92,6 +87,14 @@ inline bool readRange(const char *body, size_t size, Request key, Result &out) t
     out.count = uint8_t(events.Size());
     std::memcpy(out.scope, scope.GetString(), sizeof out.scope);
     return true;
+}
+inline bool readRange(const char *body, size_t size, Request key, Result &out) try {
+    if (!body || !size || size > MaxBody || std::memchr(body, 0, size))
+        return false;
+    Sync::Pool pool(MaxBody);
+    Sync::Doc d(&pool);
+    d.Parse<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag>(body, size);
+    return !d.HasParseError() && readRangeValue(d, key, out);
 } catch (const std::bad_alloc &) {
     return false;
 }

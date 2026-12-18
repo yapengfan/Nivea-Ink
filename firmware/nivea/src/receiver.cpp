@@ -226,57 +226,58 @@ bool readCalendarSnapshot(char *body, size_t size, CalendarSnapshot &result) {
         Doc document;
         body[size] = 0; // The HTTP allocator supplies one extra byte.
         document.ParseInsitu<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag>(body);
-        if (document.HasParseError() || !document.IsObject() ||
-            !document.HasMember("mode") || document["mode"] != "live" ||
-            !document.HasMember("modules") || !document["modules"].IsObject() ||
-            !document["modules"].HasMember("calendar.today"))
-            return false;
-        const auto &module = document["modules"]["calendar.today"];
-        if (!module.IsObject() || !module.HasMember("status") || !module.HasMember("snapshot"))
-            return false;
-        const auto &status = module["status"];
-        const auto &packet = module["snapshot"];
-        CalendarSnapshot next;
-        if (document.HasMember("errors") && document["errors"].IsObject() &&
-            document["errors"].HasMember("calendar.today")) {
-            const auto &reason = document["errors"]["calendar.today"];
-            if (status == "no_data" && reason == "Calendar not configured")
-                next.reason = CalendarReason::Unconfigured;
-            else if (reason == "Calendar file unreadable or invalid" || reason == "Calendar configuration unreadable")
-                next.reason = CalendarReason::ReadError;
-        }
-        if ((status == "live" || status == "cached") && packet.IsObject() &&
-            packet.HasMember("source") && packet["source"] == "computer" &&
-            packet.HasMember("updatedAt") && validStamp(packet["updatedAt"])) {
-            next.at = timestampMs(packet["updatedAt"].GetString());
-            if (document.HasMember("calendarNext")) {
-                const auto &event = document["calendarNext"];
-                if (!event.IsNull()) {
-                    if (!calendarEvent(event) || event["allDay"].GetBool())
-                        return false;
-                    next.nextStart = timestampMs(event["startAt"].GetString());
-                    if (timestampMs(event["endAt"].GetString()) <= next.nextStart)
-                        return false;
-                    const auto &title = event["title"];
-                    next.titleSize = title.GetStringLength();
-                    memcpy(next.title, title.GetString(), next.titleSize);
-                }
-            }
-        }
-        result = next;
-        return true;
+        return !document.HasParseError() && calendarSnapshotValue(document, result);
     } catch (const std::bad_alloc &) {
         return false;
     }
 }
-const char *validate(const char *raw, size_t n, Doc &p, Slot &s) {
-    if (n > 65536)
-        return "SIZE";
-    if (!framedJson(raw, n))
-        return "JSON";
+bool calendarSnapshotValue(const V &document, CalendarSnapshot &result) {
+    if (!document.IsObject() ||
+        !document.HasMember("mode") || document["mode"] != "live" ||
+        !document.HasMember("modules") || !document["modules"].IsObject() ||
+        !document["modules"].HasMember("calendar.today"))
+        return false;
+    const auto &module = document["modules"]["calendar.today"];
+    if (!module.IsObject() || !module.HasMember("status") || !module.HasMember("snapshot"))
+        return false;
+    const auto &status = module["status"];
+    const auto &packet = module["snapshot"];
+    CalendarSnapshot next;
+    if (document.HasMember("errors") && document["errors"].IsObject() &&
+        document["errors"].HasMember("calendar.today")) {
+        const auto &reason = document["errors"]["calendar.today"];
+        if (status == "no_data" && reason == "Calendar not configured")
+            next.reason = CalendarReason::Unconfigured;
+        else if (reason == "Calendar file unreadable or invalid" || reason == "Calendar configuration unreadable")
+            next.reason = CalendarReason::ReadError;
+    }
+    if ((status == "live" || status == "cached") && packet.IsObject() &&
+        packet.HasMember("source") && packet["source"] == "computer" &&
+        packet.HasMember("updatedAt") && validStamp(packet["updatedAt"])) {
+        next.at = timestampMs(packet["updatedAt"].GetString());
+        if (document.HasMember("calendarNext")) {
+            const auto &event = document["calendarNext"];
+            if (!event.IsNull()) {
+                if (!calendarEvent(event) || event["allDay"].GetBool())
+                    return false;
+                next.nextStart = timestampMs(event["startAt"].GetString());
+                if (timestampMs(event["endAt"].GetString()) <= next.nextStart)
+                    return false;
+                const auto &title = event["title"];
+                next.titleSize = title.GetStringLength();
+                memcpy(next.title, title.GetString(), next.titleSize);
+            }
+        }
+    }
+    result = next;
+    return true;
+}
+bool parseDocument(const char *raw, size_t n, Doc &p) {
+    if (!raw || !n || n > 65536 || !framedJson(raw, n)) return false;
     p.Parse<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag>(raw, n);
-    if (p.HasParseError())
-        return "JSON";
+    return !p.HasParseError();
+}
+static const char *validateValue(size_t n, Doc &p, Slot &s) {
     if (!unique(p))
         return "JSON";
     if (!p.IsObject())
@@ -311,6 +312,10 @@ const char *validate(const char *raw, size_t n, Doc &p, Slot &s) {
         return "SCHEMA";
     return business(p, s, timestampMs(p["updatedAt"].GetString()));
 }
+const char *validate(const char *raw, size_t n, Doc &p, Slot &s) {
+    if (n > 65536) return "SIZE";
+    return parseDocument(raw, n, p) ? validateValue(n, p, s) : "JSON";
+}
 void Receiver::configure(std::string provider, std::string place, std::string calendar, bool follow) {
     if (weatherProvider != provider || weatherPlace != place || followWeather != follow)
         entries[Weather] = Entry();
@@ -321,19 +326,10 @@ void Receiver::configure(std::string provider, std::string place, std::string ca
     weatherPlace = place;
     calendarSource = calendar;
 }
-const char *Receiver::acceptNews(const char *raw, size_t n, Origin origin, int64_t now,
+const char *Receiver::acceptNews(std::unique_ptr<Doc> doc, Origin origin, int64_t now,
                                  bool online, bool *contentChanged) {
-    if (origin == Origin::Local)
-        return "SOURCE";
-    if (n > NewsMaxBytes)
-        return "SIZE";
-    if (!framedJson(raw, n))
-        return "JSON";
-    std::unique_ptr<Doc> doc(new Doc);
     auto &p = *doc;
-    p.Parse<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag>(raw, n);
-    if (p.HasParseError() || !p.IsObject())
-        return "JSON";
+    if (!p.IsObject()) return "JSON";
     for (auto member = p.MemberBegin(); member != p.MemberEnd(); ++member)
         if (p.FindMember(member->name) != member)
             return "JSON";
@@ -430,20 +426,28 @@ const char *Receiver::acceptNews(const char *raw, size_t n, Origin origin, int64
     return "OK";
 }
 const char *Receiver::accept(const char *raw, size_t n, Slot expected, Origin origin, int64_t now,
-                             bool online, bool sourceStale, bool *contentChanged) {
+                             bool online, bool sourceStale, bool *contentChanged,
+                             std::unique_ptr<Doc> doc, void (*bindWeather)(const V &)) {
     if (contentChanged) *contentChanged = false;
     try {
+        if (expected == News && origin == Origin::Local) return "SOURCE";
+        if (n > (expected == News ? NewsMaxBytes : 65536)) return "SIZE";
+        // BLE hands over its owning DOM. HTTP/cache still use this same parser.
+        if (!doc) {
+            doc.reset(new Doc);
+            if (!parseDocument(raw, n, *doc)) return "JSON";
+        }
         if (expected == News)
-            return acceptNews(raw, n, origin, now, online, contentChanged);
-        std::unique_ptr<Doc> doc(new Doc);
+            return acceptNews(std::move(doc), origin, now, online, contentChanged);
         Slot slot;
-        auto result = validate(raw, n, *doc, slot);
+        auto result = validateValue(n, *doc, slot);
         if (strcmp(result, "OK"))
             return result;
         auto &p = *doc;
         if (slot != expected || (origin == Origin::Bridge && !bridgeSlot(slot)))
             return "SOURCE";
         if (slot == Weather) {
+            if (bindWeather && origin == Origin::Bridge) bindWeather(p);
             const auto &name = p["location"]["name"];
             if (!selected(Weather) || p["provider"] != weatherProvider.c_str() ||
                 (followWeather ? origin == Origin::Local ||

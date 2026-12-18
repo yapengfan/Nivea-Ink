@@ -1,5 +1,6 @@
 #include "bridge_client.h"
 #include "ble_server.h"
+#include "ble_packet.h"
 #include "pairing_config.h"
 #include "weather_config.h"
 #include <rapidjson/writer.h>
@@ -46,6 +47,7 @@ struct Reply {
     bool online, stale;
     uint32_t id;
     int http;
+    Doc *parsed; // FIFO is byte-copied; exactly one consumer adopts it. HTTP leaves this null.
 };
 QueueHandle_t queue = nullptr, calendarMailbox = nullptr;
 struct CalendarRangeReply {
@@ -313,92 +315,82 @@ void pollRange(CalendarEvents::Request &last, uint32_t &lastPoll, bool reconnect
     } else
         free(r.wire.body);
 }
-// This BLE delivery callback runs inside the application task's BleServer::poll.
-bool enqueueBleReply(Reply &reply) {
-    if (xQueueSend(queue, &reply, 0) != pdTRUE) {
-        free(reply.body);
-        return false;
+// Queue pointers only. Ownership moves on a successful send; the packet
+// releases both allocations on every rejection, including backpressure.
+bool receiveBle(BlePacket &packet) {
+    if (!queue) return false;
+    auto &d = *packet.doc;
+    const auto &type = d["type"];
+    Slot slot = Count;
+    bool live = true, stale = false;
+    const bool quota = type == "nivea.quota.snapshot";
+    const bool range = type == "nivea.calendar.range";
+    const bool calendar = type == "nivea.calendar.snapshot";
+    const bool observation = type == "nivea.usage.observation";
+    if (quota || range || calendar || observation) {
+        if (!d.HasMember("payload") || !d["payload"].IsObject()) return false;
+        auto &v = d["payload"];
+        if (calendar) {
+            CalendarSnapshot snapshot;
+            return calendarMailbox && calendarSnapshotValue(v, snapshot) &&
+                   xQueueOverwrite(calendarMailbox, &snapshot) == pdTRUE;
+        }
+        if (range) {
+            if (!calendarRangeReply || !v.HasMember("first") || !v["first"].IsInt() ||
+                !v.HasMember("day") || !v["day"].IsInt() ||
+                !v.HasMember("offset") || !v["offset"].IsInt()) return false;
+            CalendarRangeReply reply{};
+            reply.key.first = v["first"].GetInt();
+            reply.key.day = v["day"].GetInt();
+            reply.key.offset = v["offset"].GetInt();
+            if (!packet.unwrap(v, CalendarEvents::MaxBody)) return false;
+            reply.wire = {Count, nullptr, int(packet.size), true, false, 0, 200, packet.doc.get()};
+            if (xQueueSend(calendarRangeReply, &reply, 0) != pdTRUE) return false;
+            packet.doc.release();
+            return true;
+        }
+        if (quota) {
+            if (!v.HasMember("status") || !v["status"].IsString() ||
+                !(v["status"] == "live" || v["status"] == "cached" || v["status"] == "stale") ||
+                !v.HasMember("snapshot") || !v["snapshot"].IsObject()) return false;
+            auto &inner = v["snapshot"];
+            live = v["status"] == "live";
+            stale = v["status"] == "stale";
+            if (!inner.HasMember("type") || inner["type"] != "codex.quota" ||
+                !packet.unwrap(inner, 65536)) return false;
+            slot = Quota;
+        } else if (!packet.unwrap(v, UsageTodayMaxBody)) {
+            return false;
+        }
+    } else {
+        for (int i = 0; i < Count; ++i) {
+            if (bridgeSlot(Slot(i)) && type == types[i]) { slot = Slot(i); break; }
+        }
+        if (slot == ComputerMusic && d.HasMember("source") && d["source"] == "phone") slot = PhoneMusic;
+        if (slot == Count) return false;
     }
+    Reply msg{slot, observation ? nullptr : packet.bytes.get(), int(packet.size),
+              live, stale, 0, 200, packet.doc.get()};
+    if (xQueueSend(queue, &msg, 0) != pdTRUE) return false;
+    packet.doc.release();
+    if (!observation) packet.bytes.release();
     const unsigned depth = uxQueueMessagesWaiting(queue);
     unsigned peak = queuePeak.load();
     while (depth > peak && !queuePeak.compare_exchange_weak(peak, depth)) {}
+    if (!quota && !observation) link = Paired;
     return true;
 }
-// Transfer ownership to the existing main-loop Receiver queue.
-bool receiveBle(const char *data, size_t size) {
-    if (!queue || !data || !size || size > 65536) return false;
-    rapidjson::Document d;
-    d.Parse<rapidjson::kParseValidateEncodingFlag>(data, size);
-    if (d.HasParseError() || !d.IsObject() || !d.HasMember("type") || !d["type"].IsString()) return false;
-    if (d["type"] == "nivea.quota.snapshot") {
-        // Transport-only envelope. The embedded V1 quota packet still passes
-        // through the normal Receiver validation, timestamp and cache rules.
-        if (!d.HasMember("payload") || !d["payload"].IsObject()) return false;
-        const auto &p = d["payload"];
-        if (!p.HasMember("status") || !p["status"].IsString() ||
-            !(p["status"] == "live" || p["status"] == "cached" || p["status"] == "stale") ||
-            !p.HasMember("snapshot") || !p["snapshot"].IsObject()) return false;
-        const auto &packet = p["snapshot"];
-        if (!packet.HasMember("type") || packet["type"] != "codex.quota") return false;
-        rapidjson::StringBuffer serialized;
-        rapidjson::Writer<rapidjson::StringBuffer> writer(serialized);
-        packet.Accept(writer);
-        if (serialized.GetSize() > 65536) return false;
-        char *body = buffer(serialized.GetSize());
-        if (!body) return false;
-        memcpy(body, serialized.GetString(), serialized.GetSize() + 1);
-        Reply reply{Quota, body, int(serialized.GetSize()),
-                    p["status"] == "live", p["status"] == "stale", 0, 200};
-        return enqueueBleReply(reply);
+
+// Called only after schema, business and slot validation, as on the HTTP path.
+void bindFirstWeather(const V &packet) {
+    if (weather.provider[0]) return;
+    const auto &provider = packet["provider"];
+    if (provider.GetStringLength() < sizeof weather.provider &&
+        WeatherConfig::visibleLabel(provider.GetString(), provider.GetStringLength(), 64)) {
+        memcpy(weather.provider, provider.GetString(), provider.GetStringLength() + 1);
+        weather.follow = 1;
+        receiver.configure(weather.provider, weather.place, cfg.calendar, true);
     }
-    if (d["type"] == "nivea.calendar.snapshot" || d["type"] == "nivea.usage.observation") {
-        if (!d.HasMember("payload") || !d["payload"].IsObject()) return false;
-        rapidjson::StringBuffer serialized;
-        rapidjson::Writer<rapidjson::StringBuffer> writer(serialized);
-        d["payload"].Accept(writer);
-        char *body = buffer(serialized.GetSize());
-        if (!body) return false;
-        memcpy(body, serialized.GetString(), serialized.GetSize()+1);
-        if (d["type"] == "nivea.calendar.snapshot") {
-            CalendarSnapshot snapshot;
-            bool ok = calendarMailbox && readCalendarSnapshot(body, serialized.GetSize(), snapshot);
-            free(body);
-            return ok && xQueueOverwrite(calendarMailbox, &snapshot) == pdTRUE;
-        }
-        Reply reply{Count, body, int(serialized.GetSize()), true, false, 0, 200};
-        return enqueueBleReply(reply);
-    }
-    if (d["type"] == "nivea.calendar.range") {
-        if (!calendarRangeReply || !d.HasMember("payload") || !d["payload"].IsObject()) return false;
-        const auto &v = d["payload"];
-        if (!v.HasMember("first") || !v["first"].IsInt() || !v.HasMember("day") || !v["day"].IsInt() || !v.HasMember("offset") || !v["offset"].IsInt()) return false;
-        rapidjson::StringBuffer serialized;
-        rapidjson::Writer<rapidjson::StringBuffer> writer(serialized);
-        v.Accept(writer);
-        if (serialized.GetSize() > CalendarEvents::MaxBody) return false;
-        char *body = buffer(serialized.GetSize());
-        if (!body) return false;
-        memcpy(body, serialized.GetString(), serialized.GetSize()+1);
-        CalendarRangeReply reply{};
-        reply.key.first = v["first"].GetInt(); reply.key.day = v["day"].GetInt(); reply.key.offset = v["offset"].GetInt();
-        reply.wire = {Count, body, int(serialized.GetSize()), true, false, 0, 200};
-        if (xQueueSend(calendarRangeReply, &reply, 0) != pdTRUE) { free(body); return false; }
-        return true;
-    }
-    Slot slot = Count;
-    for (int i = 0; i < Count; ++i) {
-        if (bridgeSlot(Slot(i)) && d["type"] == types[i]) { slot = Slot(i); break; }
-    }
-    if (slot == ComputerMusic && d.HasMember("source") && d["source"] == "phone") slot = PhoneMusic;
-    if (slot == Count) return false;
-    char *copy = buffer(size);
-    if (!copy) return false;
-    memcpy(copy, data, size);
-    copy[size] = 0;
-    Reply msg{slot, copy, int(size), true, false, 0, 200};
-    if (!enqueueBleReply(msg)) return false;
-    link = Paired;
-    return true;
 }
 void worker(void *) {
     WiFi.persistent(false);
@@ -627,9 +619,12 @@ void pollCalendar(ProductData &ui, const Navigation &nav, uint32_t now) {
     }
     CalendarRangeReply reply{};
     if (xQueueReceive(calendarRangeReply, &reply, 0) == pdTRUE) {
+        std::unique_ptr<Doc> parsed(reply.wire.parsed);
         if (key == reply.key) {
             CalendarEvents::Result result{};
-            if (reply.wire.http == 200 && CalendarEvents::readRange(reply.wire.body, reply.wire.size, key, result))
+            if (reply.wire.http == 200 &&
+                (parsed ? CalendarEvents::readRangeValue(*parsed, key, result)
+                        : CalendarEvents::readRange(reply.wire.body, reply.wire.size, key, result)))
                 rangeCache->apply(result, now);
             else
                 rangeCache->fault(key);
@@ -704,8 +699,11 @@ void poll(ProductData &ui, uint32_t now) {
     static UsageObservation usageObservation;
     Reply msg;
     bool received = queue && xQueueReceive(queue, &msg, 0) == pdTRUE;
+    std::unique_ptr<Doc> parsed(received ? msg.parsed : nullptr);
+    if (received) msg.parsed = nullptr; // Never retain a DOM pointer in the pending raw cache.
     if (received && msg.slot == Count) {
-        usageObservation = msg.online ? parseUsageObservation(msg.body, msg.size) : UsageObservation{};
+        usageObservation = !msg.online ? UsageObservation{} :
+            parsed ? usageObservationValue(*parsed) : parseUsageObservation(msg.body, msg.size);
         free(msg.body);
         Serial.printf("[SYNC] id=%u observation=%s\n", msg.id,
                       usageObservation.tokens >= 0 ? "parsed" : "unavailable");
@@ -715,28 +713,12 @@ void poll(ProductData &ui, uint32_t now) {
         const auto previousNewsState = receiver.newsState;
         const auto previousNewsFault = receiver.newsFault;
         if (msg.body) {
-            // A newly provisioned BLE device follows the Bridge weather provider.
-            if (msg.slot == Weather && !weather.provider[0]) {
-                Sync::Doc validated;
-                Slot validatedSlot = Count;
-                const bool validWeather = !strcmp(validate(msg.body, msg.size, validated, validatedSlot), "OK") && validatedSlot == Weather;
-                rapidjson::Document packet;
-                packet.Parse<rapidjson::kParseValidateEncodingFlag>(msg.body, msg.size);
-                if (validWeather && !packet.HasParseError() && packet.IsObject() && packet.HasMember("provider") &&
-                    packet["provider"].IsString() &&
-                    packet["provider"].GetStringLength() < sizeof weather.provider &&
-                    WeatherConfig::visibleLabel(packet["provider"].GetString(), packet["provider"].GetStringLength(), 64)) {
-                    memcpy(weather.provider, packet["provider"].GetString(), packet["provider"].GetStringLength() + 1);
-                    weather.follow = 1;
-                    receiver.configure(weather.provider, weather.place, cfg.calendar, true);
-                }
-            }
             bool contentChanged = false;
             const char *result =
                 receiver.accept(msg.body, msg.size, msg.slot, Origin::Bridge, utc(ui.rtc),
                                 msg.online && state != Failure && state != Denied &&
                                     state != Offline && state != Joining,
-                                msg.stale, &contentChanged);
+                                msg.stale, &contentChanged, std::move(parsed), bindFirstWeather);
             Serial.printf("[SYNC] id=%u receiver=%s\n", msg.id, result);
             if (!strcmp(result, "OK")) {
                 changed = true;

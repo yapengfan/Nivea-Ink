@@ -66,13 +66,13 @@ void checkRendering() {
     ProductData ui;
     Navigation nav;
     ui.art = &localArt();
-    assert(ui.art->portrait && ui.art->portrait->width == 288 && ui.art->portrait->height == 384);
+    assert(ui.art->idle && ui.art->idle->width == 288 && ui.art->idle->height == 384);
     ui.usage.today = 45;
     drawPage(accountCanvas, nav, ui);
     ui.usage.today = -1;
     ui.localTodayTokens = 45;
     drawPage(localCanvas, nav, ui);
-    const auto box = Layout::span(3, 2, Layout::Top + 27, 23);
+    constexpr Box box{470, 174, 153, 21}; // overviewMetric: label only, above the numeric row.
     size_t changed = 0;
     for (size_t i = 0; i < local.size(); ++i) {
         if (local[i] == account[i])
