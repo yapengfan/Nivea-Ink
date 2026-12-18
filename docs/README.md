@@ -49,7 +49,7 @@ The historical V0.39 release is preserved but is not the current package. See [R
 These materials are for maintainers and project history. They are not required for normal installation.
 
 - [Engineering handoff](HANDOFF.md) — architecture, runtime identity, operational boundaries and authorization rules.
-- [Project baseline V0.40](baselines/Nivea-Ink-Project-Baseline-v0.40.md) — long-form current-state snapshot.
+- [Project baseline V0.44](baselines/Nivea-Ink-Project-Baseline-v0.44.md) — long-form current-state snapshot.
 - [Release identity index](RELEASES.md) — firmware/Bridge release identities and historical artifacts.
 - [Verification reports](verification/) — BLE, UI, Calendar, FOCUS, NIVEA and related acceptance records.
 - [BLE collaboration provenance](verification/BLE-COLLABORATION-PROVENANCE-01.md) — verified historical Git provenance for maintainers.

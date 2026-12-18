@@ -19,4 +19,6 @@ IO21 低有效。中断记录边沿，用静态队列跨越同步屏幕刷新。
 
 主机检查使用 checks/host.cmd 和 checks/focus.cmd。覆盖曲线、异常、阈值和时间回绕，按键消抖、长短按、按住唤醒与稳定释放，13 页黑白差分与 Hardware 滚动详情，Focus 检查点恢复与写入失败。相关检查不代表硬件通过。
 
-待硬件验证项目包括用万用表比对电池端电压与 GPIO14 还原值，在 USB 连接和断开时检查采样及低电量显示，验证 IO21 深睡进入与再次唤醒、整屏保持、BLE 回连、Focus 恢复和局刷残影。用电流表在电池侧、USB 断开时分别测 ACTIVE、CONNECTED_IDLE、Deep Sleep 和刷新电流；接回 USB 后核实睡眠中是否有实际充电电流。外壳散热与长期续航待实测。
+以下为候选阶段的原计划，实际完成范围以[正式验收记录](verification/BATTERY-POWER-CONTROL-01-ACCEPTANCE.md)为准。
+
+原计划包括用万用表比对电池端电压与 GPIO14 还原值，在 USB 连接和断开时检查采样及低电量显示，验证 IO21 深睡进入与再次唤醒、整屏保持、BLE 回连、Focus 恢复和局刷残影。用电流表在电池侧、USB 断开时分别测 ACTIVE、CONNECTED_IDLE、Deep Sleep 和刷新电流；接回 USB 后核实睡眠中是否有实际充电电流。外壳散热与长期续航待实测。
