@@ -183,6 +183,7 @@ uint32_t nextLoopWaitMs(uint32_t now) {
     wait = Deadline::sooner(wait, focus.nextWaitMs(now));
     wait = Deadline::sooner(wait, Battery::nextWaitMs(now, lastBatterySample, lastPanelOff));
     wait = Deadline::sooner(wait, Input::nextWaitMs(now));
+    wait = Deadline::sooner(wait, Power::nextWaitMs(now));
     wait = Deadline::sooner(wait, BridgeClient::nextWaitMs(now));
     return needsFrame() ? Deadline::sooner(wait, displayWait(now)) : wait;
 }
@@ -243,8 +244,7 @@ void present() {
     }
     const auto planStart = millis();
     display.plan(candidatePlan, visiblePage == pageId, dirty);
-    if (candidatePlan.mode != LocalRefresh::Mode::Unchanged)
-        Power::noteWork(millis());
+    const bool clockReady = candidatePlan.mode == LocalRefresh::Mode::Unchanged || Power::noteWork(millis());
     const auto background = BridgeClient::pendingPageChanges(pageId) ? uint16_t(RefreshSource::SyncBatch) : 0;
     const auto sources = unsigned(requestedSources | state.refreshSources[index] | background);
     const bool partial = candidatePlan.mode == LocalRefresh::Mode::Partial;
@@ -279,7 +279,9 @@ void present() {
         Serial.printf("[PAGE] %s / begin attempt=%u sources=0x%x mode=%s regions=%u area=%d\n",
                       page, attempt, sources, partial ? "partial_mono" : "full",
                       partial ? candidatePlan.count : 0, partial ? candidatePlan.area : 0);
-        const bool ok = partial ? display.refreshPartial(candidatePlan, timing) : display.refresh(&timing);
+        const bool ok = clockReady && (partial ? display.refreshPartial(candidatePlan, timing)
+                                               : display.refresh(&timing));
+        Power::update(millis()); // Release the temporary boost on success or failure.
         lastPanelOff = millis();
         if (!ok) {
             Serial.printf("[PAGE] %s / failed attempt=%u successes=%u started=%u clear_ms=%u gray_ms=%u total_ms=%u\n",
@@ -415,10 +417,10 @@ void loop() {
         if (state.battery.needsRefresh(shownBattery))
             requestedSources |= uint16_t(RefreshSource::Battery);
     }
+    Power::update(millis()); // Service new BLE traffic at burst speed before ACK and JSON delivery.
     BridgeClient::poll(state, now);
     BridgeClient::pollCalendar(state, navigation, now);
     BridgeClient::flushPageChanges(state, now);
-    Power::update(millis());
     if (firstLoop)
         logLoopStack("first_loop_before_present");
     present();

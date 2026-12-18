@@ -173,9 +173,10 @@ void setup();
 void loop();
 void Power::begin(uint32_t) {}
 void Power::noteUserActivity(uint32_t) {}
-void Power::noteWork(uint32_t) {}
+static bool clockAvailable = true;
+bool Power::noteWork(uint32_t) { return clockAvailable; }
 void Power::update(uint32_t) {}
-uint32_t Power::loopDelayMs() { return 1; }
+uint32_t Power::nextWaitMs(uint32_t) { return UINT32_MAX; }
 const char *Power::modeLabel() { return "ACTIVE"; }
 
 namespace {
@@ -1346,6 +1347,22 @@ void application(const char *folder) {
     loop();
     assert(draws == oldDraws + 1 && !BridgeClient::background.pending(Page::Today));
     std::puts("PASS RTC and music crossing agenda boundary redraw TODAY with latest event");
+    const auto passed = data.refreshes;
+    const auto waves = partialDraws + draws;
+    ticks += 1000;
+    clockAvailable = false;
+    ++rtc.minute;
+    loop();
+    assert(waves == partialDraws + draws && data.refreshes == passed);
+    assert(data.refreshSources[int(Page::Today)] && nextSleep == 1000);
+    clockAvailable = true;
+    ticks += 998;
+    loop();
+    assert(waves == partialDraws + draws && nextSleep == 1);
+    loop();
+    assert(waves + 1 == partialDraws + draws && data.refreshes == passed + 1);
+    assert(!data.refreshSources[int(Page::Today)]);
+    std::puts("PASS rejected CPU boost blocks the waveform and retries the pending frame at deadline");
 }
 } // namespace
 void uiTypography() {

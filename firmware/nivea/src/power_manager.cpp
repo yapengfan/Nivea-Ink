@@ -5,15 +5,21 @@
 
 #include <Arduino.h>
 #include <esp32-hal-cpu.h>
+#include "deadline.h"
 
 namespace {
 constexpr uint32_t UserIdleMs = 60000;
-constexpr uint32_t BurstHoldMs = 2500;
+// Keep the radio's existing burst window. The CPU can drop sooner between
+// messages; a new write wakes the loop before delivery and JSON projection.
+constexpr uint32_t BleRadioHoldMs = 2500;
+constexpr uint32_t BleCpuHoldMs = 500;
+constexpr uint32_t RetryMs = 1000;
 
 Power::Mode currentMode = Power::Mode::Uninitialized;
-uint32_t lastUserActivity = 0;
-uint32_t lastWorkActivity = 0;
-bool hasWorkActivity = false;
+uint32_t lastUserActivity = 0, lastBleActivity = 0;
+bool userHeld = false, bleHeld = false, radioIdle = false;
+bool displayBoost = false;
+uint32_t failedTarget = 0, failedAt = 0;
 
 const char *modeName(Power::Mode mode) {
     switch (mode) {
@@ -24,71 +30,96 @@ const char *modeName(Power::Mode mode) {
     }
 }
 
-uint32_t loopDelay(Power::Mode mode) {
-    switch (mode) {
-    case Power::Mode::ConnectedIdle: return 20;
-    case Power::Mode::DisconnectedStandby: return 50;
-    default: return 1;
+// Only the application task changes the CPU clock. A failed transition is
+// retried at a bounded rate; never drive the panel on an unverified clock.
+bool setClock(uint32_t now, uint32_t target) {
+    if (getCpuFrequencyMhz() == target) {
+        failedTarget = 0;
+        return true;
     }
-}
-
-void applyMode(Power::Mode mode) {
-    const bool lowPower = mode != Power::Mode::Active;
-    const uint32_t targetCpuMHz = lowPower ? 80 : 240;
-    const uint32_t currentCpuMHz = getCpuFrequencyMhz();
-
-    if (currentCpuMHz != targetCpuMHz && !setCpuFrequencyMhz(targetCpuMHz)) {
-        Serial.printf("[POWER] CPU frequency change failed: requested=%u MHz current=%u MHz\n",
-                      unsigned(targetCpuMHz), unsigned(getCpuFrequencyMhz()));
+    if (failedTarget == target && Deadline::after(now, failedAt, RetryMs))
+        return false;
+    if (setCpuFrequencyMhz(target) && getCpuFrequencyMhz() == target) {
+        failedTarget = 0;
+        return true;
     }
-
-    Input::setLowPower(lowPower);
-    BleServer::setLowPower(lowPower);
-    currentMode = mode;
-
-    Serial.printf("[POWER] mode=%s cpu=%u MHz loop=%u ms touch_poll=%u ms ble=%s\n",
-                  modeName(mode), unsigned(getCpuFrequencyMhz()), unsigned(loopDelay(mode)),
-                  lowPower ? 250u : 50u, lowPower ? "low-duty" : "active");
+    failedTarget = target;
+    failedAt = now;
+    Serial.printf("[POWER] CPU change failed: requested=%u MHz actual=%u MHz\n",
+                  unsigned(target), unsigned(getCpuFrequencyMhz()));
+    return false;
 }
 }
 
 void Power::begin(uint32_t now) {
     lastUserActivity = now;
-    lastWorkActivity = 0;
-    hasWorkActivity = false;
+    userHeld = true;
+    lastBleActivity = failedTarget = 0;
+    displayBoost = bleHeld = radioIdle = false;
     currentMode = Mode::Uninitialized;
-    setCpuFrequencyMhz(240);
+    setClock(now, 240);
 }
 
 void Power::noteUserActivity(uint32_t now) {
     lastUserActivity = now;
-    if (currentMode != Mode::Active)
-        applyMode(Mode::Active);
+    userHeld = true;
+    update(now);
 }
 
-void Power::noteWork(uint32_t now) {
-    lastWorkActivity = now;
-    hasWorkActivity = true;
-    if (currentMode != Mode::Active)
-        applyMode(Mode::Active);
+bool Power::noteWork(uint32_t now) {
+    // The caller executes the entire synchronous waveform before update().
+    // A display-only transaction need not renegotiate the radio or wake touch.
+    displayBoost = true;
+    return setClock(now, 240);
 }
 
 void Power::update(uint32_t now) {
-    const bool userActive = now - lastUserActivity < UserIdleMs;
-    const bool workActive = hasWorkActivity && now - lastWorkActivity < BurstHoldMs;
-    const uint32_t bleActivity = BleServer::lastActivityMs();
-    const bool bleActive = bleActivity != 0 && millis() - bleActivity < BurstHoldMs;
-    const bool connected = BleServer::connected();
+    const uint32_t activity = BleServer::lastActivityMs();
+    const bool newActivity = lastBleActivity != activity;
+    if (newActivity) {
+        lastBleActivity = activity;
+        bleHeld = true;
+        now = millis(); // The callback may have published a tick newer than 'now'.
+    }
+    // Expire the latches so a stale timestamp cannot become active on wrap.
+    userHeld = userHeld && Deadline::after(now, lastUserActivity, UserIdleMs);
+    bleHeld = bleHeld && Deadline::after(now, lastBleActivity, BleRadioHoldMs);
+    const bool bleBurst = bleHeld && Deadline::after(now, lastBleActivity, BleCpuHoldMs);
+    const Mode desired = (userHeld || bleBurst) ? Mode::Active
+                        : BleServer::connected() ? Mode::ConnectedIdle : Mode::DisconnectedStandby;
+    const bool active = desired == Mode::Active;
+    const bool idleRadio = !userHeld && !bleHeld;
+    const bool changeMode = currentMode != desired;
+    const bool changeRadio = currentMode == Mode::Uninitialized || idleRadio != radioIdle ||
+                             (newActivity && idleRadio);
 
-    const Mode desired = (userActive || workActive || bleActive)
-                             ? Mode::Active
-                             : connected ? Mode::ConnectedIdle : Mode::DisconnectedStandby;
-    if (desired != currentMode)
-        applyMode(desired);
+    if (changeMode || displayBoost || failedTarget)
+        setClock(now, active ? 240 : 80);
+    displayBoost = false;
+    if (changeMode)
+        Input::setLowPower(!active);
+    if (changeRadio) {
+        BleServer::setLowPower(idleRadio);
+        radioIdle = idleRadio;
+    }
+    currentMode = desired;
+    if (changeMode || changeRadio)
+        Serial.printf("[POWER] mode=%s cpu=%u MHz user=%u burst=%u radio_request=%s\n",
+                      modeName(desired), unsigned(getCpuFrequencyMhz()), unsigned(userHeld),
+                      unsigned(bleBurst), radioIdle ? "idle" : "active");
 }
 
-uint32_t Power::loopDelayMs() {
-    return loopDelay(currentMode);
+uint32_t Power::nextWaitMs(uint32_t now) {
+    if (displayBoost || currentMode == Mode::Uninitialized)
+        return 0;
+    uint32_t wait = UINT32_MAX;
+    if (userHeld)
+        wait = Deadline::after(now, lastUserActivity, UserIdleMs);
+    else if (bleHeld)
+        wait = Deadline::after(now, lastBleActivity, currentMode == Mode::Active ? BleCpuHoldMs : BleRadioHoldMs);
+    if (failedTarget)
+        wait = Deadline::sooner(wait, Deadline::after(now, failedAt, RetryMs));
+    return wait;
 }
 
 const char *Power::modeLabel() { return modeName(currentMode); }

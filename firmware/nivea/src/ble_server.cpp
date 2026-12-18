@@ -82,6 +82,39 @@ bool g_advertisingLowPower = false;
 constexpr uint32_t AdvertisingRetryMs = 1000;
 uint32_t g_advertisingCheckedAt = 0;
 
+// updateConnParams() only requests a change. Sample the negotiated GAP
+// descriptor after settling, on an existing poll (never a separate wake).
+void observeLink(uint32_t now, bool newLink) {
+    static uint32_t checkedAt = 0;
+    static uint16_t handle = 0xffff, interval = 0, latency = 0, timeout = 0;
+    static bool idle = false;
+
+    const auto current = g_connHandle.load();
+    const bool requested = g_connLowPower.load();
+    if (newLink || current != handle || requested != idle) {
+        handle = current;
+        idle = requested;
+        checkedAt = now;
+        interval = 0;
+        return;
+    }
+    if (handle == 0xffff || now - checkedAt < (interval ? 30000u : 1000u))
+        return;
+    checkedAt = now;
+    auto info = g_server->getPeerIDInfo(handle);
+    if (!info.getConnInterval() || info.getConnHandle() != handle || g_connHandle.load() != handle)
+        return; // Lost the connection while sampling; never report a fictitious zero.
+    if (interval == info.getConnInterval() && latency == info.getConnLatency() &&
+        timeout == info.getConnTimeout())
+        return;
+    interval = info.getConnInterval();
+    latency = info.getConnLatency();
+    timeout = info.getConnTimeout();
+    Serial.printf("[BLE] request=%s actual_interval_us=%u latency=%u supervision_ms=%u\n",
+                  idle ? "idle" : "active", unsigned(interval) * 1250u,
+                  unsigned(latency), unsigned(timeout) * 10u);
+}
+
 void maintainAdvertising(uint32_t now) {
     if (now - g_advertisingCheckedAt < AdvertisingRetryMs || BleServer::connected())
         return;
@@ -518,6 +551,7 @@ void BleServer::poll() {
     if (completed.ready) {
         processMessage(completed);
     }
+    observeLink(millis(), connEvt.changed);
 
 }
 
