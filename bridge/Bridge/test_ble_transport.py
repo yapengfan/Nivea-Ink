@@ -97,6 +97,35 @@ class TransportTest(unittest.IsolatedAsyncioTestCase):
         PairingClient.deny_read = False
         PairingClient.request_value = b'{}\x00'
 
+    async def test_negotiated_write_sizes(self):
+        for mtu, size in [(None, 4), (0, 4), (23, 4), (185, 166), (247, 228), (517, 496)]:
+            tx = _transport()
+            client = tx._client = FakeClient(tx)
+            client.mtu_size = mtu
+            payload = bytes(range(256)) * (128 if mtu == 517 else 2)
+            await tx._send_async(payload, 2)
+            self.assertEqual(len(client.frames), (len(payload) + size - 1) // size)
+            self.assertEqual(max(map(len, client.frames)), size + HEADER_STRUCT.size)
+            self.assertEqual(b''.join(f[HEADER_STRUCT.size:] for f in client.frames), payload)
+
+    async def test_first_length_rejection_downgrades_connection(self):
+        class Limited(FakeClient):
+            mtu_size = 517
+            rejected = 0
+
+            async def write_gatt_char(self, char, data, response):
+                if len(data) > 216:
+                    self.rejected += 1
+                    raise ValueError("Invalid Attribute Value Length")
+                await super().write_gatt_char(char, data, response)
+
+        tx = _transport()
+        client = tx._client = Limited(tx)
+        for _ in range(2):
+            await tx._send_async(bytes(601), 2)
+        self.assertEqual(client.rejected, 1)
+        self.assertEqual(len(client.frames), 8)
+
     async def test_small_mtu_frames_and_ack(self):
         payload = b'{"type":"test","data":"hello"}'
         tx = _transport()

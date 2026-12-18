@@ -80,7 +80,7 @@ class TransportConfig:
     connect_timeout: float = 15.0
     write_timeout: float = 5.0
     ack_timeout: float = 10.0
-    chunk_size: int = 200
+    chunk_size: int = 512 - HEADER_SIZE  # GATT attribute limit, including our header
     auto_reconnect: bool = True
     # Pair through Windows before the GATT session. The H716 requires an
     # encrypted link, so pairing is on by default.
@@ -176,6 +176,7 @@ class BleTransport:
 
         # Owned exclusively by self._loop:
         self._client: BleakClient | None = None
+        self._legacy_chunks = False
         self._last_connected_address: str | None = None
         self._verified_peer = None
         self._direct_peer = None
@@ -478,6 +479,7 @@ class BleTransport:
             raise BleConnectionError(f"BLE connect failed: {exc}") from exc
 
         self._client = client
+        self._legacy_chunks = False
         self._last_connected_address = device.address.lower() if device.address else None
         self._verified_peer = device if pairing == "paired" else None
         mtu = int(getattr(client, "mtu_size", 23) or 23)
@@ -741,8 +743,15 @@ class BleTransport:
                     raise BleConnectionError("BLE transport is not connected")
 
             msg_id = self._msg_ids.next_id()
-            effective_mtu = int(getattr(client, "mtu_size", 23) or 23)
-            max_chunk = max(1, min(self.config.chunk_size, effective_mtu - 3 - HEADER_SIZE))
+            try:
+                mtu = client.mtu_size
+            except Exception:
+                # Backend may not expose negotiated MTU yet.
+                mtu = None
+            if not isinstance(mtu, int) or not 23 <= mtu <= 517:
+                mtu = 23
+            cap = 200 if self._legacy_chunks else 512 - HEADER_SIZE
+            max_chunk = max(1, min(self.config.chunk_size, cap, mtu - 3 - HEADER_SIZE))
             started = time.perf_counter()
             frames, crc32 = pack_chunks(msg_id, payload, max_chunk)
 
@@ -751,12 +760,15 @@ class BleTransport:
             self._pending_acks[msg_id] = ack_future
             self._active_msg_id = msg_id
             try:
-                for frame in frames:
+                index = 0
+                while index < len(frames):
+                    frame = frames[index]
                     try:
                         await asyncio.wait_for(
                             client.write_gatt_char(self.config.rx_char_uuid, frame, response=True),
                             timeout=self.config.write_timeout,
                         )
+                        index += 1
                     except TimeoutError as exc:
                         raise BleAckTimeoutError(
                             f"BLE write timed out for msgId={msg_id} after {self.config.write_timeout:.1f}s"
@@ -766,6 +778,17 @@ class BleTransport:
                             raise BleConnectionError(
                                 f"BLE write failed for msgId={msg_id}: {_security_hint(exc)}"
                             ) from exc
+                        # Retry only an explicitly rejected first write, never an ambiguous timeout.
+                        reason = str(exc).lower()
+                        if index == 0 and len(frame) > HEADER_SIZE + 200 and any(
+                            marker in reason for marker in ("invalid attribute value length",
+                                                           "invalid attribute length", "0x0d:", "data too long")
+                        ):
+                            self._legacy_chunks = True
+                            max_chunk = 200
+                            frames, crc32 = pack_chunks(msg_id, payload, max_chunk)
+                            logger.warning("First BLE frame rejected for length; using 200 B for this connection")
+                            continue
                         raise BleConnectionError(f"BLE write failed for msgId={msg_id}: {exc}") from exc
 
                 written = time.perf_counter()
