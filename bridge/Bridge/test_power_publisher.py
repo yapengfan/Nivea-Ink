@@ -149,3 +149,66 @@ class PowerPublisher(TestCase):
             snapshot['calendarNext'] = dict(title='Next meeting')
             self.tick(4, pub.CALENDAR_SNAPSHOT)
             self.assertIn('github.repositories', snapshot['errors'])
+
+    def local(self, second, tokens=42):
+        self.tx.read_calendar_request = lambda: None
+        sample = dict(source='local', timezone='UTC', tokens=tokens,
+                      date=at(second).date().isoformat(), observedAt=at(second).isoformat())
+        self.publisher.usage_observation = lambda *args: sample
+        return sample
+
+    def test_local_unchanged_limited_by_ack_age_and_preserves_sample_time(self):
+        key = pub.USAGE_OBSERVATION
+        self.local(0)
+        self.tick(0, key)
+        self.local(120)
+        self.tick(120)
+        self.local(240)
+        self.tick(240, key)
+        latest = self.local(360)
+        self.tick(360)
+        self.tick(539)
+        self.tick(540, key)
+        self.assertEqual(self.publisher._sent[key], pub._digest(dict(type=key, payload=latest)))
+        self.tick(550)
+        self.local(555, tokens=0)
+        self.tick(555, key)
+        self.local(556, tokens=1)
+        self.tick(556, key)
+
+    def test_local_utc_rollover_unavailability_clock_and_slow_poll(self):
+        key = pub.USAGE_OBSERVATION
+        day = 20 * 3600  # NOW is 04:00 UTC
+        self.local(day - 10)
+        self.tick(day - 10, key)
+        self.local(day)
+        self.tick(day, key)
+        self.local(day + 5)
+        self.tick(day + 5)
+        self.publisher.usage_observation = lambda *args: None
+        self.tick(day + 7)
+        self.local(day + 5)
+        self.tick(day + 9, key)
+        self.local(day + 3)
+        self.tick(day + 10, key)
+        self.publisher.interval = 30
+        self.local(day + 11)
+        self.tick(day + 11, key)
+
+    def test_local_failed_acks_and_new_generation_never_suppress(self):
+        key = pub.USAGE_OBSERVATION
+        self.local(1)
+        self.tick(1, key)
+        self.tx.fail_types.add(key)
+        self.local(2, tokens=43)
+        with self.assertLogs(pub.log):
+            self.tick(2)
+        self.tx.fail_types.clear()
+        self.local(3)
+        self.tick(3, key)
+        self.local(4)
+        self.tick(4)
+        self.tx.connection_status.generation += 1
+        self.clock = at(5)
+        self.assertEqual(self.publisher.publish_once(), 9)
+        self.assertIn(key, [pub._message_key(m) for m in self.tx.sent])

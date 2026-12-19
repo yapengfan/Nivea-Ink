@@ -163,7 +163,14 @@ class Publisher:
         """ACK watermark for strictly timestamp-only, non-urgent observations."""
         if self.interval > 15 or self.store.mode != 'live':
             return None
-        if key == CALENDAR_RANGE:
+        stamp = 'updatedAt'
+        if key == USAGE_OBSERVATION:
+            body = message['payload']
+            stamp = 'observedAt'
+            if (body.get('source') != 'local' or body.get('timezone') != 'UTC'
+                    or type(body.get('tokens')) is not int or body['tokens'] < 0):
+                return None
+        elif key == CALENDAR_RANGE:
             body = message['payload']
             if body['state'] not in ('ready', 'empty'):
                 return None
@@ -177,13 +184,15 @@ class Publisher:
         else:
             return None
         try:
-            at = dt.datetime.fromisoformat(body['updatedAt'])
+            at = dt.datetime.fromisoformat(body[stamp])
             if at.tzinfo is None:
                 return None
             at = at.astimezone(dt.timezone.utc)
         except (KeyError, TypeError, ValueError, OverflowError):
             return None
-        return _digest({k: v for k, v in body.items() if k != 'updatedAt'}), at
+        if key == USAGE_OBSERVATION and body.get('date') != at.date().isoformat():
+            return None
+        return _digest({k: v for k, v in body.items() if k != stamp}), at
 
     def _can_wait(self, key, sample):
         previous = self._heartbeats.get(key)
@@ -194,6 +203,13 @@ class Publisher:
         if not before < latest <= clock:
             return False
         age = (clock - before).total_seconds()
+        if key == USAGE_OBSERVATION:
+            # Overview uses the UTC day and tokens. observedAt expires after
+            # 30 minutes on H716. Renew unchanged samples well before expiry.
+            # Align renewal with the next 120 s scan when possible, so we
+            # avoid introducing an isolated write between Feed deliveries.
+            return (age < 300 and (latest - before).total_seconds() < 240
+                    and latest.date() == clock.astimezone(dt.timezone.utc).date())
         if key == CALENDAR_RANGE:
             # The grid does not display updatedAt. The 90 s source health
             # check and the first/day/offset request still run every round.
@@ -244,10 +260,12 @@ class Publisher:
         # idle rounds. Only skip serialization if every message was ACKed on
         # this generation. A detached copy also detects in-place changes.
         messages = self.messages()
-        if CALENDAR_RANGE not in self._meta:
-            # Closing and reopening Calendar must renew even an identical key.
-            self._sent.pop(CALENDAR_RANGE, None)
-            self._heartbeats.pop(CALENDAR_RANGE, None)
+        # Renew a returning local observation or reopened Calendar request
+        # even if the first sample still matches a formerly ACKed payload.
+        for key in (CALENDAR_RANGE, USAGE_OBSERVATION):
+            if key not in self._meta:
+                self._sent.pop(key, None)
+                self._heartbeats.pop(key, None)
         if self._clean_round == messages and self._same_connection(generation):
             return 0
         self._clean_round = None

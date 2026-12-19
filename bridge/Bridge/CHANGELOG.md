@@ -1,3 +1,8 @@
+# Bridge 0.1.14 · POWER-OPT-FINAL candidate
+
+- Defer only a newer sample time for an already acknowledged, unchanged local UTC Usage observation. Renew on samples 240 s apart, or at age 300 s issue the latest real sample on the next publisher round. Retain instant changed-value delivery, reconnection replay and failure retries.
+- Upgrade only ble_publisher.py over POWER-OPT-05. Use this package's updater for rollback to POWER-OPT-05, then the original POWER-OPT-05 updater for rollback to V0.45.
+
 # Bridge 0.1.14 · POWER-OPT-05 candidate
 
 - Coalesce timestamp-only samples on same-minute single-source live music and visible Calendar queries. Preserve all timeline, playback, health and selection changes, first transmission and generation replay.
