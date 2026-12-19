@@ -1,0 +1,151 @@
+"""POWER-OPT-05: ACK-safe coalescing with deterministic UTC and encrypted-link stubs."""
+from datetime import date, timedelta
+from unittest import TestCase
+from unittest.mock import patch
+
+import ble_publisher as pub
+from test_ble_publisher import NOW, ProductionStore, ProductionTransport
+
+
+def at(seconds):
+    return NOW + timedelta(seconds=seconds)
+
+
+class PowerPublisher(TestCase):
+    def setUp(self):
+        self.store = ProductionStore()
+        self.tx = ProductionTransport()
+        self.clock = NOW
+        self.publisher = pub.Publisher(self.store, lambda: self.clock, lambda *a: None, self.tx)
+        self.music = self.store.modules['music.current']['snapshot']
+        self.music['data'] = dict(playbackState='stopped', track=None)
+        self.assertEqual(self.publisher.publish_once(), 9)
+        self.tx.sent.clear()
+
+    def tick(self, second, *expected):
+        self.clock = at(second)
+        self.assertEqual(self.publisher.publish_once(), len(expected))
+        self.assertEqual([pub._message_key(m) for m in self.tx.sent], list(expected))
+        self.tx.sent.clear()
+
+    def observe(self, second):
+        self.music['updatedAt'] = at(second).isoformat(timespec='milliseconds')
+
+    def calendar(self, second, scope='0' * 32, rows=()):
+        self.store.calendar_range = ('ready', scope, at(second), rows)
+
+    def test_music_deferred_until_due_even_if_source_stops(self):
+        self.observe(20)
+        self.tick(30)
+        self.tick(34)
+        self.tick(35, 'music.current')
+        self.assertEqual(self.publisher._sent['music.current'], pub._digest(self.music))
+        self.tick(38)
+        self.tick(90, pub.CALENDAR_RANGE)  # the range expires, no music restamp
+
+    def test_changes_and_minute_rollover_bypass_hold(self):
+        self.observe(20)
+        self.tick(30)
+        for second, state in ((32, 'playing'), (34, 'paused'), (40, 'playing')):
+            self.music['data'].update(playbackState=state, track={'title': 'song'})
+            self.observe(second)
+            self.tick(second, 'music.current')
+        self.music['data']['track']['title'] = 'new title'
+        self.observe(42)
+        self.tick(42, 'music.current')
+        self.observe(59)
+        self.tick(59)
+        self.observe(60)
+        self.tick(60, 'music.current')
+
+    def test_phone_arrival_flushes_pending_sample_and_disables_music_hold(self):
+        self.observe(20)
+        self.tick(22)
+        phone = dict(self.music, source='phone')
+        self.store.modules['music.phone'] = dict(status='live', snapshot=phone)
+        self.tick(23, 'music.current', 'music.phone')
+        self.observe(26)
+        self.tick(28, 'music.current')
+        del self.store.modules['music.phone']
+        self.observe(30)
+        self.tick(32, 'music.current')
+
+    def test_error_long_interval_and_clock_regression_do_not_suppress(self):
+        self.observe(20)
+        self.tick(22)
+        self.store.modules['music.current']['status'] = 'cached'
+        self.tick(23, 'music.current')
+        self.store.modules['music.current']['status'] = 'live'
+        self.observe(26)
+        self.tick(27, 'music.current')
+        self.observe(25)
+        self.tick(28, 'music.current')
+        self.publisher.interval = 30
+        self.observe(29)
+        self.tick(29, 'music.current')
+
+    def test_new_generation_and_lost_ack_cannot_suppress(self):
+        self.observe(20)
+        self.calendar(20)
+        self.tick(30)
+        self.tx.connection_status.generation += 1
+        self.clock = at(31)
+        self.assertEqual(self.publisher.publish_once(), 9)
+        self.tx.sent.clear()
+        self.music['data']['playbackState'] = 'paused'
+        self.observe(34)
+        self.tx.fail_types.add('music.current')
+        with self.assertLogs(pub.log):
+            self.tick(34)
+        self.music['data']['playbackState'] = 'stopped'
+        self.observe(36)
+        self.tx.fail_types.clear()
+        self.tick(36, 'music.current')
+
+    def test_range_heartbeat_and_expiry(self):
+        self.calendar(20)
+        self.tick(30)
+        self.calendar(40)
+        self.tick(45)
+        self.tick(59)
+        self.tick(60, pub.CALENDAR_RANGE)
+        self.tick(129)
+        self.tick(130, pub.CALENDAR_RANGE)
+        self.calendar(132)
+        self.tick(132, pub.CALENDAR_RANGE)
+
+    def test_range_query_scope_list_and_reopen(self):
+        request = self.tx.read_calendar_request()
+        self.tx.read_calendar_request = lambda: request
+        self.calendar(20)
+        self.tick(25)
+        request['day'] += 1
+        self.tick(26, pub.CALENDAR_RANGE)
+        request['offset'] = 3
+        self.tick(28, pub.CALENDAR_RANGE)
+        request['offset'] = -1
+        self.tick(30)
+        request['offset'] = 3
+        self.tick(32, pub.CALENDAR_RANGE)
+        self.calendar(33, 'b' * 32)
+        self.tick(33, pub.CALENDAR_RANGE)
+        self.calendar(34, 'b' * 32, [(at(0), at(60), dict(allDay=False, title='demo'))])
+        request['first'] = (NOW.date() - date(1970, 1, 1)).days
+        request['day'] = request['first']
+        request['offset'] = 0
+        self.tick(34, pub.CALENDAR_RANGE)
+        self.calendar(35, 'b' * 32, [(at(0), at(60), dict(allDay=False, title='edited'))])
+        self.tick(35, pub.CALENDAR_RANGE)
+
+    def test_other_errors_do_not_reissue_calendar(self):
+        snapshot = self.store.snapshot()
+        with patch.object(self.store, 'snapshot', return_value=snapshot):
+            snapshot['errors']['github.repositories'] = 'request failure'
+            self.tick(1)
+            snapshot['errors']['calendar.today'] = 'Calendar file unreadable or invalid'
+            self.tick(2, pub.CALENDAR_SNAPSHOT)
+            snapshot['errors'].pop('calendar.today')
+            self.tick(3, pub.CALENDAR_SNAPSHOT)
+            snapshot['calendarNext'] = dict(title='Next meeting')
+            self.tick(4, pub.CALENDAR_SNAPSHOT)
+            self.assertIn('github.repositories', snapshot['errors'])

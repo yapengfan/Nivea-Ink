@@ -3,11 +3,14 @@
 param([switch]$CheckOnly, [switch]$Rollback)
 $ErrorActionPreference = 'Stop'
 
-# Only runtime files changed since 4b5de25. Accept Git LF or Windows CRLF.
+# V0.45 / e3b1ac8: only replace the publisher. Verify both unchanged
+# runtime anchors on disk and in the package, allowing Git LF or CRLF.
 $base = @{
-    'bridge.py' = @('7ea37c33ed33c56416602758a8c83df0cad1ce1725dba849277f5aee44c4a935','faeb7ef5e89e5385a8db5cf48973174114749520c3d6fb1771b2dbdb6da01490')
-    'ble_publisher.py' = @('215617a2a82abc0231fb632f519373f287617913a8e23bd6cc1c4b30143c2b86','ae7cd19c238d9c3706b05422287b14bceb553c5979e1d5c61e1a37052e3c5f78')
-    'ble_transport/transport.py' = @('1fa1fa4f87abf22ddefe5fdf7b16a5e09cb36de4a1aa7bdf98b6368581012864','58e9d2842bb8f98455b8efc398d20d54a054e38261933105900b689d4fd4f835')
+    'ble_publisher.py' = @('cce6da2b8505d04c50fde6adcf35a5a55b919a8a8934f989ceb66cc8a8925287','2b1bb71ffed8476d76e7e59d905f6999ef356e99abdd5112eb26f4d95ee106f6')
+}
+$anchors = @{
+    'bridge.py' = @('1ad1dae47a425713c15cc5218d608b1f69dfa7be041dd20369e9c556c2675f10','011ee1a67e5e3da46ef7ac1053509c04ce1c9c104bf88171ff3b789cca7f6fdb')
+    'ble_transport/transport.py' = @('bfb0138427883e54d40b398627655d67c5029bf41dcd0889f45544ce96ed5b8f','702061d1b7f8c3bef0a46fd14e76aaff83f2a05cbd82ef7608d2d8d871f8de74')
 }
 $script:held = $false
 
@@ -21,6 +24,14 @@ function Get-CodeHash($Root, $File) {
     (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash
 }
 
+function Assert-Baseline($Root) {
+    foreach ($file in $anchors.Keys) {
+        if ((Get-CodeHash $Root $file) -notin $anchors[$file]) {
+            throw "Unsupported revision or local edits to $file. Nothing replaced."
+        }
+    }
+}
+
 function Read-Package($Root) {
     $hashes = @{}
     foreach ($line in [IO.File]::ReadAllLines((Join-Path $Root 'SHA256SUMS.txt'))) {
@@ -29,9 +40,10 @@ function Read-Package($Root) {
         if ($hashes.ContainsKey($name)) { throw 'Duplicate manifest entry.' }
         $hashes[$name] = $Matches[1]
     }
-    foreach ($file in (@($base.Keys) + @('Update-Bridge.ps1','Update-Bridge.cmd'))) {
+    foreach ($file in (@($base.Keys) + @($anchors.Keys) + @('Update-Bridge.ps1','Update-Bridge.cmd'))) {
         if ((Get-CodeHash $Root $file) -ne $hashes[$file]) { throw "Package checksum failed for $file." }
     }
+    Assert-Baseline $Root
     if (!(Select-String -LiteralPath (Join-Path $Root 'bridge.py') -Pattern "^VERSION='0\.1\.14'$" -Quiet)) {
         throw 'Expected Bridge 0.1.14.'
     }
@@ -62,7 +74,7 @@ function Get-Deployment {
     [pscustomobject]@{
         Task = $task; Root = $dir; SettingsDir = Split-Path -Parent $Matches[2]
         Key = "Local\NiveaInk.$id"
-        Backup = Join-Path $env:LOCALAPPDATA "NiveaInk\Backups\PERF-11-13\$id"
+        Backup = Join-Path $env:LOCALAPPDATA "NiveaInk\Backups\POWER-OPT-05\$id"
     }
 }
 
@@ -187,6 +199,7 @@ function Install-Code($App, $Source, $Expected, $Other) {
 }
 
 function Invoke-Update($App, $Package, $Candidate) {
+    Assert-Baseline $App.Root
     $original = @{}
     $needsChange = $false
     foreach ($file in $base.Keys) {

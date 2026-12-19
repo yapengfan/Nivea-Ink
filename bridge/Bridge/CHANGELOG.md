@@ -1,3 +1,9 @@
+# Bridge 0.1.14 · POWER-OPT-05 candidate
+
+- Coalesce timestamp-only samples on same-minute single-source live music and visible Calendar queries. Preserve all timeline, playback, health and selection changes, first transmission and generation replay.
+- Limit calendar snapshot errors to Calendar. Remote ACKs, deadlines, security, V1 payloads and collector cadence are unchanged.
+- The updater now targets e3b1ac8. Only ble_publisher.py is replaced, with its own verified pre-update backup. See README-UPDATE.md and verify file hashes.
+
 # Bridge 0.1.14 · PERF-11–13 candidate
 
 - PERF-12 reuses bounded, per-file session summaries and short-lived App Server reads within a single collection. Fresh identity checks, UTC aggregation and WHAM confirmation still apply.

@@ -1,5 +1,6 @@
 """Publish the Bridge's real snapshots over the reusable BLE transport."""
 import copy
+import datetime as dt
 import hashlib
 import json
 import logging
@@ -41,6 +42,7 @@ class Publisher:
         self.transport = transport
         self.interval = interval
         self._sent = {}
+        self._heartbeats = {}
         self._meta = {}
         self._connected = False
         self._generation = None
@@ -84,6 +86,10 @@ class Publisher:
                 packets.append(news)
             calendar = {key: snapshot[key] for key in ('mode', 'modules', 'calendarNext', 'errors')}
             calendar['modules'] = {'calendar.today': snapshot['modules']['calendar.today']}
+            # Only calendar.today errors are consumed by calendarSnapshotValue.
+            # Other collectors must not provoke a spurious calendar delivery.
+            calendar['errors'] = {k: v for k, v in calendar['errors'].items()
+                                  if k == 'calendar.today'}
             try:
                 observation = (self.usage_observation(self.store.diagnostic, clock)
                                if self.store.mode == 'live' else None)
@@ -153,6 +159,50 @@ class Publisher:
     def _same_connection(self, generation):
         return self.transport.is_connected and self._connection_generation() == generation
 
+    def _heartbeat(self, key, message):
+        """ACK watermark for strictly timestamp-only, non-urgent observations."""
+        if self.interval > 15 or self.store.mode != 'live':
+            return None
+        if key == CALENDAR_RANGE:
+            body = message['payload']
+            if body['state'] not in ('ready', 'empty'):
+                return None
+        elif key == 'music.current':
+            # H716 uses updatedAt to break ties across sources. Keep every
+            # sample when a phone is present or was sent on this connection.
+            if (message.get('source') != 'computer' or self._meta[key][0] != 'live'
+                    or 'music.phone' in self._meta or 'music.phone' in self._sent):
+                return None
+            body = message
+        else:
+            return None
+        try:
+            at = dt.datetime.fromisoformat(body['updatedAt'])
+            if at.tzinfo is None:
+                return None
+            at = at.astimezone(dt.timezone.utc)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+        return _digest({k: v for k, v in body.items() if k != 'updatedAt'}), at
+
+    def _can_wait(self, key, sample):
+        previous = self._heartbeats.get(key)
+        if not previous or sample[0] != previous[0]:
+            return False
+        before, latest = previous[1], sample[1]
+        clock = self.now()
+        if not before < latest <= clock:
+            return False
+        age = (clock - before).total_seconds()
+        if key == CALENDAR_RANGE:
+            # The grid does not display updatedAt. The 90 s source health
+            # check and the first/day/offset request still run every round.
+            return age < 60
+        # Music displays the minute and expires at 60 s. Leave one normal
+        # 15 s round plus 10 s margin. Never replace a real source timestamp.
+        return (age < 35 and before.replace(second=0, microsecond=0)
+                == latest.replace(second=0, microsecond=0))
+
     def publish_once(self):
         """Track acknowledged snapshots independently for the current connection."""
         tx = self.transport
@@ -161,6 +211,7 @@ class Publisher:
                 log.warning('BLE link lost; waiting for reconnect')
             self._connected = False
             self._sent.clear()
+            self._heartbeats.clear()
             self._clean_round = None
             if getattr(tx, 'recovery_active', False):
                 # The transport owns discovery and backoff. Do not race it.
@@ -184,6 +235,7 @@ class Publisher:
             # ACKs from a previous connection cannot suppress this connection's
             # snapshots. Each module must earn its own new acknowledgement.
             self._sent.clear()
+            self._heartbeats.clear()
             self._clean_round = None
             self._connected = True
             self._generation = generation
@@ -192,6 +244,10 @@ class Publisher:
         # idle rounds. Only skip serialization if every message was ACKed on
         # this generation. A detached copy also detects in-place changes.
         messages = self.messages()
+        if CALENDAR_RANGE not in self._meta:
+            # Closing and reopening Calendar must renew even an identical key.
+            self._sent.pop(CALENDAR_RANGE, None)
+            self._heartbeats.pop(CALENDAR_RANGE, None)
         if self._clean_round == messages and self._same_connection(generation):
             return 0
         self._clean_round = None
@@ -206,6 +262,13 @@ class Publisher:
             digest = _digest(message)
             if self._sent.get(key) == digest:
                 continue
+            heartbeat = self._heartbeat(key, message)
+            if heartbeat and self._can_wait(key, heartbeat):
+                # Never advance ACK/clean state for a deferred message.
+                # Recheck on the next tick even if collection has stopped.
+                complete = False
+                continue
+            self._heartbeats.pop(key, None)
             # A timeout is ambiguous: the receiver may have applied the payload.
             # Do not retain a previous digest after attempting a different value.
             self._sent.pop(key, None)
@@ -226,6 +289,8 @@ class Publisher:
                 self._sent.clear()
                 break
             self._sent[key] = digest
+            if heartbeat:
+                self._heartbeats[key] = heartbeat
             sent += 1
             status, updated = self._meta.get(key, ('unknown', None))
             log.info('BLE sent type=%s module=%s status=%s updatedAt=%s',
