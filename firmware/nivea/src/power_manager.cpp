@@ -18,6 +18,12 @@ constexpr uint32_t BleCpuHoldMs = 500;
 constexpr uint32_t SingleWriteMs = 100;
 constexpr uint32_t DiscoveryMs = 12000; // one complete 10 s Bridge scan plus margin
 constexpr uint32_t RetryMs = 1000;
+#if defined(NIVEA_AUTO_PM)
+// Give USB Serial/JTAG time to enumerate after a touch or button wake.
+// This inhibits light sleep, not the RTOS frequency governor.
+constexpr uint32_t InteractionMs = 5000;
+bool interactive = false, discoveryHeld = false;
+#endif
 
 Power::Mode currentMode = Power::Mode::Uninitialized;
 uint32_t lastUserActivity = 0, lastBleActivity = 0;
@@ -66,6 +72,7 @@ bool setClock(uint32_t now, uint32_t target) {
 
 void Power::begin(uint32_t now) {
 #if defined(NIVEA_AUTO_PM)
+    interactive = discoveryHeld = false;
     AutoSleep::begin();
 #endif
     lastUserActivity = now;
@@ -115,18 +122,38 @@ void Power::update(uint32_t now) {
     const bool connected = BleServer::connected();
     const Mode desired = (userHeld || bleBurst) ? Mode::Active
                         : connected ? Mode::ConnectedIdle : Mode::DisconnectedStandby;
-    const bool active = desired == Mode::Active;
     const bool discovery = userHeld && Deadline::after(now, lastUserActivity, DiscoveryMs);
+#if defined(NIVEA_AUTO_PM)
+    // A local gesture needs fast touch, not a minute of short BLE intervals.
+    // The first train of writes or a reconnect always gets the bulk lease.
+    discoveryHeld = discovery;
+    const bool idleRadio = !bulkHeld && !discovery;
+#else
+    const bool active = desired == Mode::Active;
     const bool idleRadio = !bulkHeld && !(connected ? userHeld : discovery);
+#endif
     const bool changeMode = currentMode != desired;
     const bool changeRadio = currentMode == Mode::Uninitialized || idleRadio != radioIdle;
 
+#if defined(NIVEA_AUTO_PM)
+    // RTOS CPU_MAX covers runnable work. The extra explicit lease protects
+    // only startup and the synchronous EPD transaction (including failures).
+    if (currentMode == Mode::Uninitialized || displayBoost || failedTarget)
+        setClock(now, 80);
+    const bool busy = userHeld && Deadline::after(now, lastUserActivity, InteractionMs);
+    if (currentMode == Mode::Uninitialized || busy != interactive) {
+        interactive = busy;
+        AutoSleep::setInteractive(busy);
+        Input::setLowPower(!busy);
+    }
+#else
     if (changeMode || displayBoost || failedTarget)
         setClock(now, active ? 240 : 80);
-    Energy::counts().cpu.change(millis(), getCpuFrequencyMhz(), bleBurst && !userHeld);
-    displayBoost = false;
     if (changeMode)
         Input::setLowPower(!active);
+#endif
+    Energy::counts().cpu.change(millis(), getCpuFrequencyMhz(), bleBurst && !userHeld);
+    displayBoost = false;
     if (changeRadio) {
         BleServer::setLowPower(idleRadio);
         radioIdle = idleRadio;
@@ -144,6 +171,12 @@ uint32_t Power::nextWaitMs(uint32_t now) {
     uint32_t wait = UINT32_MAX;
     if (userHeld)
         wait = Deadline::after(now, lastUserActivity, UserIdleMs);
+#if defined(NIVEA_AUTO_PM)
+    if (interactive)
+        wait = Deadline::sooner(wait, Deadline::after(now, lastUserActivity, InteractionMs));
+    if (discoveryHeld)
+        wait = Deadline::sooner(wait, Deadline::after(now, lastUserActivity, DiscoveryMs));
+#endif
     if (bleHeld && !userHeld)
         wait = Deadline::sooner(wait, Deadline::after(now, lastBleActivity, bulkHeld ? BleCpuHoldMs : SingleWriteMs));
     if (bulkHeld)

@@ -45,6 +45,56 @@ bool BleServer::connected() { return link; }
 uint32_t BleServer::lastActivityMs() { return lastBle; }
 uint32_t BleServer::lastBulkMs() { return bulk; }
 
+#if defined(NIVEA_AUTO_PM)
+static bool inhibit, leased;
+namespace AutoSleep {
+void begin() { leased = inhibit = false; }
+bool requestFast(bool high) {
+    if (rejectSet && high) return false;
+    leased = high;
+    return true;
+}
+void setInteractive(bool active) { inhibit = active; }
+}
+int main() {
+    for (const auto t : {0u, UINT32_MAX - 1500u}) {
+        begin(t);
+        assert(inhibit && !leased && !touchIdle && Power::nextWaitMs(tick) == 5000);
+        link = true;
+        advance(4999);
+        assert(inhibit && !touchIdle && Power::nextWaitMs(tick) == 1);
+        advance(1);
+        assert(!leased && !inhibit && touchIdle && !radioIdle && mode("ACTIVE"));
+        assert(Power::nextWaitMs(tick) == 7000);
+        advance(7000);
+        assert(radioIdle && mode("ACTIVE"));
+        bleWrite();
+        assert(!radioIdle && touchIdle && !inhibit && !leased);
+        assert(Power::noteWork(tick) && leased);
+        advance(2000);
+        assert(!leased && !radioIdle);
+        advance(500);
+        assert(radioIdle && !inhibit && !leased);
+        advance(45500);
+        assert(mode("CONNECTED_IDLE"));
+        lastBle = tick;
+        advance(0);
+        assert(!leased && radioIdle && touchIdle);
+        rejectSet = true;
+        assert(!Power::noteWork(tick) && !leased);
+        advance(0);
+        rejectSet = false;
+        Power::noteUserActivity(tick);
+        assert(!leased && inhibit && !touchIdle && !radioIdle);
+        link = false;
+        advance(12000);
+        assert(touchIdle && !inhibit && radioIdle && !leased);
+        advance(48000);
+        assert(mode("DISCONNECTED_STANDBY") && Power::nextWaitMs(tick) == UINT32_MAX);
+    }
+    std::puts("PASS AUTO_PM MAX lease, interaction, offline advertising, GAP, BLE writes, rollback and wrap");
+}
+#else
 int main() {
     assert(!RadioPolicy::bulk(1, 5000, 100));
     assert(RadioPolicy::bulk(2, 5000, 100));
@@ -155,3 +205,4 @@ int main() {
     assert(cpu == 80 && radioIdle);
     std::puts("PASS millis rollover for user, CPU and BLE with no stale reactivation");
 }
+#endif

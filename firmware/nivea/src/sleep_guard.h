@@ -25,6 +25,7 @@ void wait(Port &p, uint32_t ms) {
 
 #if defined(NIVEA_AUTO_PM)
 void begin();
+void setInteractive(bool active);
 bool requestFast(bool fast);
 void waitForWork(uint32_t ms);
 void report();

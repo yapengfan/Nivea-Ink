@@ -654,16 +654,13 @@ void pollCalendar(ProductData &ui, const Navigation &nav, uint32_t now) {
     }
     lastStatus = status;
 }
-static uint32_t lastCheck = 0;
-static constexpr uint32_t QualityCheckMs = 250;
 
-uint32_t nextWaitMs(uint32_t now) {
+uint32_t nextWaitMs(uint32_t now, Page visible) {
     if (Serial.available() > 0 || (queue && uxQueueMessagesWaiting(queue)) ||
         (calendarMailbox && uxQueueMessagesWaiting(calendarMailbox)) ||
         (calendarRangeReply && uxQueueMessagesWaiting(calendarRangeReply)))
         return 0;
-    auto wait = Deadline::sooner(changes.nextWaitMs(now), BleServer::nextWaitMs(now));
-    return cfg.generation ? Deadline::sooner(wait, Deadline::after(now, lastCheck, QualityCheckMs)) : wait;
+    return Deadline::sooner(changes.visibleWaitMs(now, visible), BleServer::nextWaitMs(now));
 }
 
 void poll(ProductData &ui, uint32_t now) {
@@ -786,10 +783,17 @@ void poll(ProductData &ui, uint32_t now) {
         changed = true;
         changes.touch(Calendar, now);
     }
-    if (!received && !changed && now - lastCheck < QualityCheckMs)
+    // Quality, date rollover and countdown depend on the RTC snapshot already
+    // sampled by loopTask. Packets, link changes and replies bypass the guard.
+    static int64_t lastResetClock = UnknownTime;
+    static RtcReading projected;
+    const auto &rtc = ui.rtc;
+    if (!received && !changed && rtc.valid == projected.valid &&
+        rtc.year == projected.year && rtc.month == projected.month && rtc.day == projected.day &&
+        rtc.hour == projected.hour && rtc.minute == projected.minute && rtc.second == projected.second)
         return;
-    lastCheck = now;
-    auto stamp = utc(ui.rtc);
+    projected = rtc;
+    const auto stamp = utc(rtc);
     static Quality quality[Count];
     static bool days[2]{};
     for (int i = 0; i < Count; ++i) {
@@ -808,7 +812,6 @@ void poll(ProductData &ui, uint32_t now) {
             changes.touch(i ? Calendar : Sync::Usage, now);
         }
     }
-    static int64_t lastResetClock = UnknownTime;
     const auto previousNext = ui.nextAgendaAt;
     // Projection is current immediately. Only its physical presentation waits.
     if (changed) {

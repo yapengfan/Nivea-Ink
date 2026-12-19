@@ -70,7 +70,7 @@ void LoopWake::wait(uint32_t ms) {
     ++ticks; // Test fixtures advance the fake clock and inject events explicitly.
 }
 uint32_t Input::nextWaitMs(uint32_t) { return pending ? 0u : UINT32_MAX; }
-uint32_t BridgeClient::nextWaitMs(uint32_t now) { return background.nextWaitMs(now); }
+uint32_t BridgeClient::nextWaitMs(uint32_t now, Page visible) { return background.visibleWaitMs(now, visible); }
 bool psramFound() { return hasPsram; }
 void *ps_malloc(size_t n) {
     assert(n == Canvas::FrameBytes || n == Canvas::FrameBytes + LocalRefresh::ScratchBytes);
@@ -447,9 +447,16 @@ void deadlineTests() {
     assert(gate.nextWaitMs(start + 329) == 1 && gate.allows(start + 330));
     Sync::PageChanges batch;
     for (unsigned i = 0; i <= 4800; i += 800) batch.touch(Page::News, start + i);
+    assert(batch.visibleWaitMs(start + 4800, Page::Overview) == UINT32_MAX);
+    assert(batch.visibleWaitMs(start + 4800, Page::News) == 200);
     assert(batch.nextWaitMs(start + 4800) == 200 && !batch.release(start + 4999));
     assert(batch.release(start + 5000) && batch.nextWaitMs(start + 5000) == UINT32_MAX);
     assert(batch.pending(Page::News)); // Ready offscreen, no busy loop.
+    batch.presented(Page::News);
+    batch.touch(Page::Music, 100);
+    assert(batch.visibleWaitMs(300, Page::Music) == 650);
+    batch.presented(Page::Music);
+    assert(!batch.release(950) && !batch.pending(Page::Music));
     std::puts("PASS deadlines: rollover, debounce/hold, ADC settle, gate, 5s cap, offscreen");
 }
 

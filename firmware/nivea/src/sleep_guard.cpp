@@ -19,7 +19,8 @@
 namespace {
 esp_pm_lock_handle_t awake = nullptr, fast = nullptr;
 bool configured = false, fastHeld = false, deep = false;
-uint32_t allowed = 0, usbBlocked = 0;
+bool interactive = false;
+uint32_t allowed = 0, usbBlocked = 0, inputBlocked = 0, supplyBlocked = 0;
 // IDF serializes vApplicationSleep under s_switch_lock. Read only with
 // NO_LIGHT_SLEEP held after return to loopTask.
 volatile uint32_t slept = 0, rejected = 0;
@@ -32,14 +33,22 @@ void discardLocks() {
 }
 
 struct Platform {
-    bool idle() const { return configured && !fastHeld && !deep; }
+    bool idle() const { return configured && !fastHeld && !interactive && !deep; }
     bool usb() const {
         if (!HWCDC::isPlugged()) return false;
         ++usbBlocked;
         return true;
     }
-    bool supply() const { return epd_supply_enabled(); }
-    bool arm() const { return Input::armLightWake(); }
+    bool supply() const {
+        if (!epd_supply_enabled()) return false;
+        ++supplyBlocked;
+        return true;
+    }
+    bool arm() const {
+        if (Input::armLightWake()) return true;
+        ++inputBlocked;
+        return false;
+    }
     void disarm() const { Input::disarmLightWake(); }
     bool allow() const {
         if (esp_pm_lock_release(awake) != ESP_OK) return false;
@@ -103,7 +112,18 @@ bool AutoSleep::requestFast(bool high) {
     return !high || getCpuFrequencyMhz() == 240;
 }
 
+void AutoSleep::setInteractive(bool active) { interactive = active; }
+
 void AutoSleep::waitForWork(uint32_t ms) {
+    // Report accumulated on-battery calls once after the host reopens CDC.
+    // Never sample or print from an idle hook. No additional wake deadline.
+    static uint32_t reported = 0;
+    if (slept != reported && HWCDC::isPlugged() && Serial) {
+        reported = slept;
+        Serial.printf("[PM] resumed slept=%u sleep_call_us=%llu rejected=%u t_ms=%llu\n",
+                      unsigned(slept), uint64_t(sleptUs), unsigned(rejected),
+                      uint64_t(esp_timer_get_time() / 1000));
+    }
     Platform p;
     wait(p, ms);
 }
@@ -121,6 +141,7 @@ void AutoSleep::report() {
     Serial.printf("[PM] auto=%u waits=%u usb_blocked=%u slept=%u sleep_call_us=%llu rejected=%u\n",
                   unsigned(configured), unsigned(allowed), unsigned(usbBlocked), unsigned(slept),
                   uint64_t(sleptUs), unsigned(rejected));
+    Serial.printf("[PM] veto_input=%u veto_supply=%u\n", unsigned(inputBlocked), unsigned(supplyBlocked));
     // IDF's mode totals are distinct from measured successful sleep calls.
     // Send its profiler only to an attached monitor. Do no work in idle hooks.
     if (!configured || !HWCDC::isPlugged() || !Serial) return;

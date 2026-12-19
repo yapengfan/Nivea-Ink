@@ -220,7 +220,7 @@ uint32_t nextLoopWaitMs(uint32_t now) {
     wait = Deadline::sooner(wait, Battery::nextWaitMs(now, lastBatterySample, lastPanelOff));
     wait = Deadline::sooner(wait, Input::nextWaitMs(now));
     wait = Deadline::sooner(wait, Power::nextWaitMs(now));
-    wait = Deadline::sooner(wait, BridgeClient::nextWaitMs(now));
+    wait = Deadline::sooner(wait, BridgeClient::nextWaitMs(now, navigation.page));
     return needsFrame() ? Deadline::sooner(wait, displayWait(now)) : wait;
 }
 void present() {

@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-// H716 has a hardwired GT911 reset. INT wakes the controller, never the ESP.
+// H716 has a hardwired GT911 reset. INT wakes the controller on restart. Only light sleep uses INT as an ESP wake input.
 // GT911 Programming Guide Sleep mode and wakeup (p. 28).
 namespace TouchPower {
 constexpr uint8_t PrimaryAddress = 0x5D, AlternateAddress = 0x14;
