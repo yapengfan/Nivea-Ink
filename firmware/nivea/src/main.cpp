@@ -288,7 +288,7 @@ void present() {
         dirty = ClockBox;
         drawClockUpdate(canvas, state);
     } else if (batteryOnly) {
-        if (pageId != Page::Hardware) dirty = {688, 16, 128, 32};
+        if (pageId != Page::Hardware) dirty = BatteryHeaderBox;
         auto canvas = display.canvas();
         drawBatteryUpdate(canvas, navigation, state);
         drewBattery = true;

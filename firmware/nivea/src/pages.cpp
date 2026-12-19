@@ -730,12 +730,17 @@ void batteryHeader(Canvas &c, Battery::Reading b) {
                             b.level() == Battery::Level::Low ? "! " : "";
         std::snprintf(text, sizeof text, "%s%d%%", alert, b.percent);
     }
-    uiNumber(c, {690, 18, 82, 26}, text, 18, Align::Right);
-    c.border({780, 23, 32, 16}, 0);
-    c.fill({812, 27, 3, 8}, 0);
+    // At 18 px the Open Sans digits occupy rows 2..14 of their text box.
+    // Align the outline to that ink and center the shorter "--" separately.
+    constexpr Box box = BatteryHeaderBox;
+    constexpr Box icon{box.x + 84, box.y + 5, 32, 13};
+    constexpr int fillWidth = icon.w - 6;
+    uiNumber(c, {box.x, icon.y - (b.percent < 0 ? 4 : 2), icon.x - 8 - box.x, 20}, text, 18, Align::Right);
+    c.border(icon, 0);
+    c.fill({icon.x + icon.w, icon.y + 3, 3, icon.h - 6}, 0);
     if (b.percent > 0)
-        c.fill({783, 26, std::max(1, (26 * b.percent + 50) / 100), 10}, 0);
-    LocalRefresh::monochrome(c, {688, 16, 128, 32});
+        c.fill({icon.x + 3, icon.y + 3, std::max(1, (fillWidth * b.percent + 50) / 100), icon.h - 6}, 0);
+    LocalRefresh::monochrome(c, box);
 }
 
 constexpr int SystemHardwareFields = 14;
@@ -998,7 +1003,7 @@ void drawBatteryUpdate(Canvas &c, const Navigation &n, const ProductData &d) {
 }
 
 void drawBatteryHeader(Canvas &c, Battery::Reading reading) {
-    c.fill({688, 16, 128, 32}, 15);
+    c.fill(BatteryHeaderBox, 15);
     batteryHeader(c, reading);
 }
 

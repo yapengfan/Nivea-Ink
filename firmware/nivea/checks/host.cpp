@@ -530,8 +530,8 @@ void pages(const char *folder) {
         n.open(Page(i));
         drawPage(c, n, d);
         auto original = mem;
-        for (auto reading : {Battery::estimate(4200), Battery::estimate(3700),
-                             Battery::estimate(3450), Battery::Reading{}}) {
+        for (auto reading : {Battery::estimate(4200), Battery::estimate(4050), Battery::estimate(3700),
+                             Battery::estimate(3450), Battery::estimate(3200), Battery::Reading{}}) {
             auto before = mem;
             d.battery = reading;
             std::fill(mem.begin(), mem.end(), 255);
@@ -543,6 +543,12 @@ void pages(const char *folder) {
             LocalRefresh::Plan plan;
             LocalRefresh::compare(plan, before.data(), mem.data(), true, LocalRefresh::MaxPartialPixels);
             assert(plan.mode == LocalRefresh::Mode::Partial);
+            LocalRefresh::Plan bounded;
+            LocalRefresh::compare(bounded, before.data(), mem.data(), true,
+                                  LocalRefresh::MaxPartialPixels, BatteryHeaderBox);
+            assert(plan.mode == bounded.mode && plan.area == bounded.area && plan.count == bounded.count);
+            if (folder && reading.percent == 88 && !i)
+                saveFrame(std::string(folder) + "/battery-normal.pgm", mem.data());
             assert(std::equal(mem.begin() + 54 * 480, mem.end(), original.begin() + 54 * 480));
             if (folder && reading.percent == 20 && !i)
                 saveFrame(std::string(folder) + "/battery-low.pgm", mem.data());
