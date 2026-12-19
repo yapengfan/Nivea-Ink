@@ -5,10 +5,11 @@
 #include "power_manager.h"
 #include "ble_server.h"
 #include "input.h"
+#include "radio_policy.h"
 
 TestSerial Serial;
 namespace {
-uint32_t tick, cpu, lastBle, writes, radioChanges;
+uint32_t tick, cpu, lastBle, bulk, writes, radioChanges;
 bool link, radioIdle, touchIdle, rejectSet, ignoreSet;
 
 void advance(uint32_t delta) {
@@ -17,14 +18,14 @@ void advance(uint32_t delta) {
 }
 void begin(uint32_t time) {
     tick = time;
-    lastBle = writes = radioChanges = 0;
+    lastBle = bulk = writes = radioChanges = 0;
     cpu = 80;
     link = radioIdle = touchIdle = rejectSet = ignoreSet = false;
     Power::begin(tick);
     advance(0);
 }
 void bleWrite() {
-    lastBle = tick;
+    lastBle = bulk = tick;
     Power::update(tick);
 }
 bool mode(const char *name) { return !std::strcmp(name, Power::modeLabel()); }
@@ -42,12 +43,32 @@ void Input::setLowPower(bool enabled) { touchIdle = enabled; }
 void BleServer::setLowPower(bool enabled) { ++radioChanges; radioIdle = enabled; }
 bool BleServer::connected() { return link; }
 uint32_t BleServer::lastActivityMs() { return lastBle; }
+uint32_t BleServer::lastBulkMs() { return bulk; }
 
 int main() {
+    assert(!RadioPolicy::bulk(1, 5000, 100));
+    assert(RadioPolicy::bulk(2, 5000, 100));
+    assert(RadioPolicy::bulk(1, 5, UINT32_MAX - 90));
+    RadioPolicy::GapReview gap;
+    assert(!gap.check(100, true, 12));
+    assert(!gap.check(5100, true, 156)); // normal late negotiation
+    assert(!gap.check(5200, false, 12));
+    assert(!gap.check(6000, true, 12));
+    assert(gap.check(11000, true, 12));
+    assert(!gap.check(15000, true, 12));
+    gap.start();
+    assert(!gap.check(16000, true, 12) && !gap.check(21000, true, 12));
+    gap.start();
+    assert(!gap.check(UINT32_MAX - 3000, true, 12) && gap.check(2000, true, 12));
+    std::puts("PASS GAP settled, mismatch, rate limit, wrap, bulk detection");
     begin(100);
     assert(mode("ACTIVE") && cpu == 240 && !touchIdle && !radioIdle);
     assert(Power::nextWaitMs(tick) == 60000);
-    advance(59999);
+    advance(11999);
+    assert(!radioIdle);
+    advance(1);
+    assert(radioIdle && cpu == 240);
+    advance(47999);
     assert(cpu == 240 && Power::nextWaitMs(tick) == 1);
     advance(1);
     assert(mode("DISCONNECTED_STANDBY") && cpu == 80 && touchIdle && radioIdle);
@@ -72,6 +93,14 @@ int main() {
     assert(radioIdle && cpu == 80 && Power::nextWaitMs(tick) == UINT32_MAX);
     std::puts("PASS 60 s user deadline, continuous writes, split CPU and BLE deadlines");
 
+    const auto quiet = radioChanges;
+    lastBle = tick;
+    advance(0);
+    assert(radioIdle && Power::nextWaitMs(tick) == 100 && cpu == 240);
+    advance(100);
+    assert(radioChanges == quiet && radioIdle && cpu == 80);
+    std::puts("PASS 12 s fast advertising and isolated write with no GAP renegotiation");
+
     const auto previous = radioChanges;
     for (uint32_t duration : {20u, 681u, 1780u, 3200u}) {
         assert(Power::noteWork(tick));
@@ -82,7 +111,7 @@ int main() {
     }
     assert(Power::noteWork(tick));
     tick += 1000;
-    lastBle = tick; // traffic arrived during display
+    lastBle = bulk = tick; // traffic arrived during display
     advance(1);
     assert(cpu == 240 && !radioIdle);
     Power::noteUserActivity(tick);

@@ -13,6 +13,7 @@ void stopForSleep();
 bool connected();
 bool ready();
 uint32_t lastActivityMs();
+uint32_t lastBulkMs();
 void setLowPower(bool lowPower);
 void setRequest(int first, int day, int offset);
 }

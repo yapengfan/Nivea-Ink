@@ -19,6 +19,7 @@
 #include "loop_wake.h"
 #include "deadline.h"
 #include "power_stats.h"
+#include "radio_policy.h"
 
 namespace {
 BleServer::Delivery g_delivery = nullptr;
@@ -83,7 +84,7 @@ PendingAck g_pendingAck;
 std::atomic<bool> g_deliveryPending{false};
 ConnectionEvent g_connEvent;
 std::atomic<uint16_t> g_connHandle{0xffff};
-std::atomic<uint32_t> g_lastActivityMs{0};
+std::atomic<uint32_t> g_lastActivityMs{0}, g_lastBulkMs{0};
 std::atomic<bool> g_connLowPower{false};
 std::atomic<bool> g_lowPower{false};
 bool g_advertisingLowPower = false;
@@ -100,22 +101,30 @@ void observeLink(uint32_t now, bool newLink) {
     static uint32_t checkedAt = 0;
     static uint16_t handle = 0xffff, interval = 0, latency = 0, timeout = 0;
     static bool idle = false;
+    static RadioPolicy::GapReview review;
 
     const auto current = g_connHandle.load();
     const bool requested = g_connLowPower.load();
     if (newLink || current != handle || requested != idle) {
+        review.start();
         handle = current;
         idle = requested;
         checkedAt = now;
         interval = 0;
         return;
     }
-    if (handle == 0xffff || now - checkedAt < (interval ? 30000u : 1000u))
+    if (handle == 0xffff || now - checkedAt < (interval && !review.suspect ? 30000u : 1000u))
         return;
     checkedAt = now;
     auto info = g_server->getPeerIDInfo(handle);
     if (!info.getConnInterval() || info.getConnHandle() != handle || g_connHandle.load() != handle)
         return; // Lost the connection while sampling; never report a fictitious zero.
+    if (review.check(now, idle, info.getConnInterval()) && g_connHandle.load() == handle &&
+        g_connLowPower.load() && now - g_lastActivityMs.load() >= 2500) {
+        g_server->updateConnParams(handle, 80, 160, 4, 600);
+        Serial.println("[BLE] Persistent short idle interval; one bounded GAP retry");
+        interval = 0;
+    }
     if (interval == info.getConnInterval() && latency == info.getConnLatency() &&
         timeout == info.getConnTimeout())
         return;
@@ -142,8 +151,8 @@ void maintainAdvertising(uint32_t now) {
         Serial.println("[BLE] Advertising stop failed; retrying");
         return;
     }
-    // Interval units are 0.625 ms: 500-1000 ms in standby, 100-200 ms active.
-    advertising->setMinInterval(lowPower ? 800 : 160);
+    // Keep initial fast discovery and a 1 s upper bound in standby.
+    advertising->setMinInterval(lowPower ? 1200 : 160);
     advertising->setMaxInterval(lowPower ? 1600 : 320);
     if (BleServer::connected())
         return;
@@ -243,7 +252,9 @@ void setJsonValue(NimBLECharacteristic *characteristic, const char *json) {
 class PocServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer *pServer, ble_gap_conn_desc *desc) override {
         g_connHandle = desc->conn_handle;
-        g_lastActivityMs = millis();
+        const auto now = millis();
+        g_lastBulkMs = now; // security and first sync always use the fast profile
+        g_lastActivityMs = now;
         g_connLowPower = false;
         g_lowPower = false;
         NimBLEDevice::setPower(ESP_PWR_LVL_P9);
@@ -315,7 +326,7 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
 
 class RxCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic *pCharacteristic) override {
-        g_lastActivityMs = millis();
+        const auto received = millis();
         const auto raw = pCharacteristic->getValue();
         const auto *bytes = raw.data();
         const size_t len = raw.size();
@@ -333,6 +344,11 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
             return;
         }
 
+        // Re-enter fast GAP for a multi-fragment transfer or clustered writes.
+        // Do not renegotiate a quiet Windows link for a lone status sample.
+        if (RadioPolicy::bulk(hdr.chunkTotal, received, g_lastActivityMs.load()))
+            g_lastBulkMs = received;
+        g_lastActivityMs = received;
         const uint8_t *chunkPayload = bytes + BlePoc::kHeaderBytes;
         const size_t chunkLen = len - BlePoc::kHeaderBytes;
 
@@ -625,6 +641,7 @@ bool BleServer::connected() { return g_server && g_server->getConnectedCount() >
 bool BleServer::ready() { return g_server && g_rxChar && g_ackChar && g_requestChar; }
 
 uint32_t BleServer::lastActivityMs() { return g_lastActivityMs; }
+uint32_t BleServer::lastBulkMs() { return g_lastBulkMs; }
 
 void BleServer::setLowPower(bool lowPower) {
     if (!g_server)

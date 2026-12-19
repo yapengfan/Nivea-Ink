@@ -14,11 +14,14 @@ constexpr uint32_t UserIdleMs = 60000;
 // messages; a new write wakes the loop before delivery and JSON projection.
 constexpr uint32_t BleRadioHoldMs = 2500;
 constexpr uint32_t BleCpuHoldMs = 500;
+constexpr uint32_t SingleWriteMs = 100;
+constexpr uint32_t DiscoveryMs = 12000; // one complete 10 s Bridge scan plus margin
 constexpr uint32_t RetryMs = 1000;
 
 Power::Mode currentMode = Power::Mode::Uninitialized;
 uint32_t lastUserActivity = 0, lastBleActivity = 0;
-bool userHeld = false, bleHeld = false, radioIdle = false;
+uint32_t lastBulk = 0;
+bool userHeld = false, bleHeld = false, radioIdle = false, bulkHeld = false;
 bool displayBoost = false;
 uint32_t failedTarget = 0, failedAt = 0;
 
@@ -55,7 +58,8 @@ bool setClock(uint32_t now, uint32_t target) {
 void Power::begin(uint32_t now) {
     lastUserActivity = now;
     userHeld = true;
-    lastBleActivity = failedTarget = 0;
+    lastBleActivity = lastBulk = failedTarget = 0;
+    bulkHeld = false;
     displayBoost = bleHeld = radioIdle = false;
     currentMode = Mode::Uninitialized;
     setClock(now, 240);
@@ -80,6 +84,12 @@ bool Power::noteWork(uint32_t now) {
 void Power::update(uint32_t now) {
     const uint32_t activity = BleServer::lastActivityMs();
     const bool newActivity = lastBleActivity != activity;
+    const uint32_t bulk = BleServer::lastBulkMs();
+    if (bulk != lastBulk) {
+        lastBulk = bulk;
+        bulkHeld = true;
+        now = millis();
+    }
     if (newActivity) {
         lastBleActivity = activity;
         bleHeld = true;
@@ -87,15 +97,17 @@ void Power::update(uint32_t now) {
     }
     // Expire the latches so a stale timestamp cannot become active on wrap.
     userHeld = userHeld && Deadline::after(now, lastUserActivity, UserIdleMs);
-    bleHeld = bleHeld && Deadline::after(now, lastBleActivity, BleRadioHoldMs);
-    const bool bleBurst = bleHeld && Deadline::after(now, lastBleActivity, BleCpuHoldMs);
+    bulkHeld = bulkHeld && Deadline::after(now, lastBulk, BleRadioHoldMs);
+    bleHeld = bleHeld && Deadline::after(now, lastBleActivity, bulkHeld ? BleCpuHoldMs : SingleWriteMs);
+    const bool bleBurst = bleHeld;
+    const bool connected = BleServer::connected();
     const Mode desired = (userHeld || bleBurst) ? Mode::Active
-                        : BleServer::connected() ? Mode::ConnectedIdle : Mode::DisconnectedStandby;
+                        : connected ? Mode::ConnectedIdle : Mode::DisconnectedStandby;
     const bool active = desired == Mode::Active;
-    const bool idleRadio = !userHeld && !bleHeld;
+    const bool discovery = userHeld && Deadline::after(now, lastUserActivity, DiscoveryMs);
+    const bool idleRadio = !bulkHeld && !(connected ? userHeld : discovery);
     const bool changeMode = currentMode != desired;
-    const bool changeRadio = currentMode == Mode::Uninitialized || idleRadio != radioIdle ||
-                             (newActivity && idleRadio);
+    const bool changeRadio = currentMode == Mode::Uninitialized || idleRadio != radioIdle;
 
     if (changeMode || displayBoost || failedTarget)
         setClock(now, active ? 240 : 80);
@@ -120,8 +132,10 @@ uint32_t Power::nextWaitMs(uint32_t now) {
     uint32_t wait = UINT32_MAX;
     if (userHeld)
         wait = Deadline::after(now, lastUserActivity, UserIdleMs);
-    else if (bleHeld)
-        wait = Deadline::after(now, lastBleActivity, currentMode == Mode::Active ? BleCpuHoldMs : BleRadioHoldMs);
+    if (bleHeld && !userHeld)
+        wait = Deadline::sooner(wait, Deadline::after(now, lastBleActivity, bulkHeld ? BleCpuHoldMs : SingleWriteMs));
+    if (bulkHeld)
+        wait = Deadline::sooner(wait, Deadline::after(now, lastBulk, BleRadioHoldMs));
     if (failedTarget)
         wait = Deadline::sooner(wait, Deadline::after(now, failedAt, RetryMs));
     return wait;
