@@ -1,3 +1,8 @@
+# Bridge 0.1.14 · POWER-OPT-ADVANCED-01 candidate
+
+- Skip only the duplicate Calendar companion for an acknowledged, identical live computer packet with a newer timestamp, no errors and no next event. Still send calendar.today with every new timestamp. Always resend after link changes, delivery failures and next-event or state transitions.
+- Upgrade only ble_publisher.py over POWER-OPT-FINAL. Use the included updater to restore POWER-OPT-FINAL.
+
 # Bridge 0.1.14 · POWER-OPT-FINAL candidate
 
 - Defer only a newer sample time for an already acknowledged, unchanged local UTC Usage observation. Renew on samples 240 s apart, or at age 300 s issue the latest real sample on the next publisher round. Retain instant changed-value delivery, reconnection replay and failure retries.

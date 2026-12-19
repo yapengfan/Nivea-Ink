@@ -164,7 +164,18 @@ class Publisher:
         if self.interval > 15 or self.store.mode != 'live':
             return None
         stamp = 'updatedAt'
-        if key == USAGE_OBSERVATION:
+        if key == CALENDAR_SNAPSHOT:
+            # The receiver binds updatedAt only to a non-empty calendarNext.
+            # The separate V1 calendar.today always carries the real timestamp.
+            envelope = message['payload']
+            entry = envelope['modules']['calendar.today']
+            body = entry['snapshot']
+            if (envelope['mode'] != 'live' or envelope['calendarNext'] is not None
+                    or envelope['errors'] or entry['status'] != 'live' or not body
+                    or body.get('source') != 'computer' or not isinstance(body.get('data'), dict)
+                    or not body['data'].get('date')):
+                return None
+        elif key == USAGE_OBSERVATION:
             body = message['payload']
             stamp = 'observedAt'
             if (body.get('source') != 'local' or body.get('timezone') != 'UTC'
@@ -202,6 +213,10 @@ class Publisher:
         clock = self.now()
         if not before < latest <= clock:
             return False
+        if key == CALENDAR_SNAPSHOT:
+            # No independent expiry for empty next-event metadata. The day,
+            # event list and all other packet fields are in the ACK digest.
+            return True
         age = (clock - before).total_seconds()
         if key == USAGE_OBSERVATION:
             # Overview uses the UTC day and tokens. observedAt expires after
@@ -282,9 +297,10 @@ class Publisher:
                 continue
             heartbeat = self._heartbeat(key, message)
             if heartbeat and self._can_wait(key, heartbeat):
-                # Never advance ACK/clean state for a deferred message.
-                # Recheck on the next tick even if collection has stopped.
-                complete = False
+                # Only the redundant companion is final. Recheck all time-
+                # limited deferrals on the next tick, even if collection stops.
+                if key != CALENDAR_SNAPSHOT:
+                    complete = False
                 continue
             self._heartbeats.pop(key, None)
             # A timeout is ambiguous: the receiver may have applied the payload.

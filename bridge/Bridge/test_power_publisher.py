@@ -212,3 +212,60 @@ class PowerPublisher(TestCase):
         self.clock = at(5)
         self.assertEqual(self.publisher.publish_once(), 9)
         self.assertIn(key, [pub._message_key(m) for m in self.tx.sent])
+
+    def today(self, second, events=None, day='2026-12-08'):
+        entry = self.store.modules['calendar.today']
+        entry['snapshot'].update(updatedAt=at(second).isoformat(timespec='milliseconds'),
+                                 data=dict(date=day, timezone='Asia/Shanghai', events=events or []))
+        return entry
+
+    def test_today_primary_always_renews_and_metadata_only_skips_empty_next(self):
+        key = pub.CALENDAR_SNAPSHOT
+        self.tx.read_calendar_request = lambda: None
+        self.today(1)
+        self.tick(1, key, 'calendar.today')
+        self.today(301)
+        self.tick(301, 'calendar.today')
+        self.tick(302)
+        self.today(302, [dict(title='Full day', allDay=True)])
+        self.tick(303, key, 'calendar.today')
+        self.today(304, day='2026-12-09')
+        self.tick(304, key, 'calendar.today')
+        snapshot = self.store.snapshot()
+        with patch.object(self.store, 'snapshot', return_value=snapshot):
+            snapshot['calendarNext'] = dict(title='Next meeting')
+            self.tick(305, key)
+            self.today(306)
+            self.tick(306, key, 'calendar.today')
+            self.today(307)
+            self.tick(307, key, 'calendar.today')
+            snapshot['calendarNext'] = None
+            self.tick(308, key)
+            self.today(309)
+            self.tick(309, 'calendar.today')
+            snapshot['errors']['calendar.today'] = 'Calendar unavailable'
+            self.tick(310, key)
+            snapshot['errors'].clear()
+            self.tick(311, key)
+
+    def test_today_status_retry_regression_and_new_generation(self):
+        key = pub.CALENDAR_SNAPSHOT
+        entry = self.today(4)
+        self.tick(4, key, 'calendar.today')
+        self.today(3)
+        self.tick(5, key, 'calendar.today')
+        for second, status in enumerate(('cached', 'stale', 'live'), 6):
+            entry['status'] = status
+            self.tick(second, key)
+        self.tx.fail_types.add(key)
+        self.today(9, [dict(title='All day', allDay=True)])
+        with self.assertLogs(pub.log):
+            self.tick(9, 'calendar.today')
+        self.tx.fail_types.clear()
+        self.today(10)
+        self.tick(10, key, 'calendar.today')
+        self.today(11)
+        self.tick(11, 'calendar.today')
+        self.tx.connection_status.generation += 1
+        self.assertEqual(self.publisher.publish_once(), 9)
+        self.assertIn(key, [pub._message_key(m) for m in self.tx.sent])

@@ -3,10 +3,10 @@
 param([switch]$CheckOnly, [switch]$Rollback)
 $ErrorActionPreference = 'Stop'
 
-# POWER-OPT-05: only replace the publisher. Verify both unchanged
+# POWER-OPT-FINAL: only replace the publisher. Verify both unchanged
 # runtime anchors on disk and in the package, allowing Git LF or CRLF.
 $base = @{
-    'ble_publisher.py' = @('18a6bf0a4291003bac0080f280abad05684627b31d6ca9c0ca36fe7b4bcc2069','e36582be9fdb1a3b87554efe65f61c18a6728baf24e0f7406112827ecf939065')
+    'ble_publisher.py' = @('324aad5bd9b21cda5a7845aee86303a1772a6bb1852cf4bf7a6d7c501680b7aa','cae9af8cb29ea4390dbe1e573a4f8bbf908844600660464181443d50f86a6e41')
 }
 $anchors = @{
     'bridge.py' = @('1ad1dae47a425713c15cc5218d608b1f69dfa7be041dd20369e9c556c2675f10','011ee1a67e5e3da46ef7ac1053509c04ce1c9c104bf88171ff3b789cca7f6fdb')
@@ -74,7 +74,7 @@ function Get-Deployment {
     [pscustomobject]@{
         Task = $task; Root = $dir; SettingsDir = Split-Path -Parent $Matches[2]
         Key = "Local\NiveaInk.$id"
-        Backup = Join-Path $env:LOCALAPPDATA "NiveaInk\Backups\POWER-OPT-FINAL\$id"
+        Backup = Join-Path $env:LOCALAPPDATA "NiveaInk\Backups\POWER-OPT-ADVANCED-01\$id"
     }
 }
 
