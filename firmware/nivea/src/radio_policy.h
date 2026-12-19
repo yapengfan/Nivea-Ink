@@ -1,7 +1,35 @@
 #pragma once
+#include <atomic>
 #include <stdint.h>
+#include "deadline.h"
 
 namespace RadioPolicy {
+// The callback sets these hints and loopTask clears them under the same
+// mailbox mutex. The unlocked fast path never reads the mailbox itself.
+struct Inbox {
+    enum Kind : uint32_t { Link = 1, Delivery = 2 };
+    std::atomic<uint32_t> flags{0};
+    bool post(Kind kind) {
+        return flags.fetch_or(kind, std::memory_order_release) == 0;
+    }
+    bool any() const { return flags.load(std::memory_order_acquire) != 0; }
+    bool delivery() const { return (flags.load(std::memory_order_acquire) & Delivery) != 0; }
+    void taken() { flags.store(0, std::memory_order_release); }
+};
+
+// Healthy advertising is inspected on the existing 1 s RTC poll. A failed
+// start/stop or pending profile change must still get its own retry deadline.
+struct Advertising {
+    static constexpr uint32_t RetryMs = 1000;
+    uint32_t checkedAt = 0;
+    bool healthy = false;
+    bool standby = false;
+    uint32_t retry(uint32_t now) const { return Deadline::after(now, checkedAt, RetryMs); }
+    uint32_t wait(uint32_t now, bool lowPower) const {
+        return healthy && standby == lowPower ? UINT32_MAX : retry(now);
+    }
+};
+
 inline bool bulk(uint16_t total, uint32_t tick, uint32_t previous) {
     return total > 1 || tick - previous <= 1000;
 }
