@@ -284,6 +284,7 @@ void Input::prepareDeepSleep()
     touchPending = false;
     touchReady = false;
     TouchPort port{Services::bus()};
-    if (!TouchPower::sleep(port, touchAddress))
-        Serial.println("[INPUT] GT911 sleep command not acknowledged");
+    bool retried;
+    const bool ack = TouchPower::sleep(port, touchAddress, &retried);
+    Serial.printf("[INPUT] GT911 sleep ack=%u retry=%u\n", unsigned(ack), unsigned(retried));
 }

@@ -33,12 +33,22 @@ uint8_t wake(Port &port) {
 }
 
 template<class Port>
-bool sleep(Port &port, uint8_t address) {
+bool sleep(Port &port, uint8_t address, bool *retried = nullptr) {
+    if (retried) *retried = false;
     if (address != PrimaryAddress && address != AlternateAddress) return false;
     port.driveLow();
     port.waitMs(5);
     const uint8_t command[] = {0x80, 0x40, 0x05};
     if (port.write(address, command, sizeof command)) return true;
+    // A lost ACK can also mean the device has already gone to sleep.
+    // Keep INT low for >58 ms. Only retry once if the bound address
+    // still responds. Never send a wake pulse or scan the shared bus.
+    port.waitMs(60);
+    if (port.responds(address)) {
+        if (retried) *retried = true;
+        if (port.write(address, command, sizeof command)) return true;
+        port.waitMs(60);
+    }
     // An unacknowledged command must not leave the host driving a live IRQ.
     port.release();
     return false;
