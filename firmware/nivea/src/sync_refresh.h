@@ -27,7 +27,13 @@ class PageChanges {
         latest = now;
         waiting |= flag;
     }
-    void touch(Slot s, uint32_t now) {
+    void touch(Slot s, uint32_t now, bool musicHeartbeat = false) {
+        if (musicHeartbeat && (s == ComputerMusic || s == PhoneMusic)) {
+            // Only Music shows the timestamp. Quality and source changes use
+            // the normal fan-out, as do changes to the playback payload.
+            touch(Page::Music, now);
+            return;
+        }
         if (s <= PhoneMusic)
             touch(Page::Overview, now);
         if (s == Feed)

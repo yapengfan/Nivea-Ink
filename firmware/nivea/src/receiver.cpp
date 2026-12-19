@@ -427,8 +427,10 @@ const char *Receiver::acceptNews(std::unique_ptr<Doc> doc, Origin origin, int64_
 }
 const char *Receiver::accept(const char *raw, size_t n, Slot expected, Origin origin, int64_t now,
                              bool online, bool sourceStale, bool *contentChanged,
-                             std::unique_ptr<Doc> doc, void (*bindWeather)(const V &)) {
+                             std::unique_ptr<Doc> doc, void (*bindWeather)(const V &),
+                             bool *musicHeartbeat) {
     if (contentChanged) *contentChanged = false;
+    if (musicHeartbeat) *musicHeartbeat = false;
     try {
         if (expected == News && origin == Origin::Local) return "SOURCE";
         if (n > (expected == News ? NewsMaxBytes : 65536)) return "SIZE";
@@ -480,6 +482,12 @@ const char *Receiver::accept(const char *raw, size_t n, Slot expected, Origin or
                 return "DUPLICATE";
             }
         }
+        // A newer music timestamp can change the selected source even when
+        // the payload matches. Compare before replacing the owning document.
+        const bool sameMusic = musicHeartbeat && (slot == ComputerMusic || slot == PhoneMusic) &&
+            e.packet && (*e.packet)["provider"] == p["provider"] && (*e.packet)["data"] == p["data"];
+        const auto oldMusic = sameMusic ? music(now) : Count;
+        const auto oldQuality = sameMusic ? quality(slot, now) : Quality::Empty;
         const bool different = slot != GitHub || !e.packet || (*e.packet)["data"] != p["data"];
         if (different)
             e.contentAt = at;
@@ -490,6 +498,8 @@ const char *Receiver::accept(const char *raw, size_t n, Slot expected, Origin or
         e.sourceStale = sourceStale;
         e.at = at;
         e.online = online && origin != Origin::Cache;
+        if (sameMusic)
+            *musicHeartbeat = oldMusic == music(now) && oldQuality == quality(slot, now);
         return "OK";
     } catch (const std::bad_alloc &) {
         return "MEMORY";

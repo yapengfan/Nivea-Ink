@@ -6,9 +6,6 @@
 #include "weather_config.h"
 #include <rapidjson/writer.h>
 #include <rapidjson/stringbuffer.h>
-#include "bridge_http.h"
-#include "bridge_poll.h"
-#include "bridge_delivery.h"
 #include "cache_record.h"
 #include "calendar_range.h"
 #include "sync_view.h"
@@ -20,27 +17,23 @@
 #include "cache_spiffs.h"
 #include <esp_heap_caps.h>
 #include <atomic>
-#include <cctype>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <new>
-#include <strings.h>
+#include <utility>
 
 namespace BridgeClient {
 using namespace Sync;
 namespace {
 PageChanges changes; // Application task only, including Calendar replies.
 Config cfg;
-WeatherConfig::Record weather; // Immutable after worker startup.
+WeatherConfig::Record weather;
 Receiver receiver;
 Projection view;
 Preferences prefs;
 bool fsReady = false, nvsReady = false;
 const char *mountState = "Not checked";
-const char *const paths[] = {"codex/quota", "codex/usage",     "codex/feed",    "music/current",
-                             "music/phone", "weather/current", "calendar/today",
-                             nullptr, nullptr, "github/repositories", "news/rss"};
-static_assert(sizeof(paths) / sizeof(*paths) == Count, "Missing product endpoint");
 struct Reply {
     Slot slot;
     char *body;
@@ -48,17 +41,16 @@ struct Reply {
     bool online, stale;
     uint32_t id;
     int http;
-    Doc *parsed; // FIFO is byte-copied; exactly one consumer adopts it. HTTP leaves this null.
+    Doc *parsed; // FIFO is byte-copied; exactly one consumer adopts it.
 };
 QueueHandle_t queue = nullptr, calendarMailbox = nullptr;
 struct CalendarRangeReply {
     CalendarEvents::Request key;
-    Reply wire;
+    Doc *parsed;
 };
-QueueHandle_t calendarRequest = nullptr, calendarRangeReply = nullptr;
+QueueHandle_t calendarRangeReply = nullptr;
 CalendarEvents::Cache *rangeCache = nullptr;
 std::atomic<unsigned> queuePeak{0};
-std::atomic<uint32_t> applied{0}; // Single consumer acknowledges after projection.
 
 enum Link { Unconfigured, Joining, Offline, Syncing, Paired, Denied, Failure, Backpressure };
 std::atomic<int> link{Unconfigured};
@@ -283,45 +275,6 @@ bool persist(Slot s, const char *raw, unsigned n) {
     memcpy(blob.get(), &h, headerSize);
     return prefs.putBytes(name + 1, blob.get(), out + headerSize) == out + headerSize;
 }
-// A single worker owns sockets and Wi-Fi. Every read shares one absolute deadline.
-int fetch(const char *path, Reply &reply, int maxBody = 65536, bool allowNoData = false) {
-    WiFiClient socket;
-    IPAddress ip;
-    ip.fromString(cfg.host);
-    if (!socket.connect(ip, cfg.port, 1400))
-        return -1;
-    char header[512];
-    int length = snprintf(header, sizeof header,
-                          "GET /api/v1/%s HTTP/1.0\r\nHost: %s:%u\r\nAuthorization: Bearer "
-                          "%s\r\nX-Nivea-Weather: forecast-v1\r\nConnection: close\r\n\r\n",
-                          path, cfg.host, cfg.port, cfg.token);
-    if (length < 0 || size_t(length) >= sizeof header)
-        return -2;
-    if (socket.write((uint8_t *)header, length) != size_t(length))
-        return -1;
-    memset(header, 0, sizeof header);
-    return readResponse(
-        socket, reply, []() { return millis(); }, [](unsigned n) { delay(n); }, buffer, maxBody, allowNoData);
-}
-void pollRange(CalendarEvents::Request &last, uint32_t &lastPoll, bool reconnecting) {
-    CalendarEvents::Request key;
-    if (!calendarRequest || xQueuePeek(calendarRequest, &key, 0) != pdTRUE || key.offset < 0) {
-        last = {};
-        return;
-    }
-    if (!reconnecting && key == last && millis() - lastPoll < 60000)
-        return;
-    char path[100];
-    snprintf(path, sizeof path, "calendar/range?first=%ld&day=%ld&offset=%ld",
-             long(key.first), long(key.day), long(key.offset));
-    CalendarRangeReply r{key, {}};
-    r.wire.http = fetch(path, r.wire, CalendarEvents::MaxBody, true);
-    if (xQueueSend(calendarRangeReply, &r, 0) == pdTRUE) {
-        last = key;
-        lastPoll = millis();
-    } else
-        free(r.wire.body);
-}
 // Queue pointers only. Ownership moves on a successful send; the packet
 // releases both allocations on every rejection, including backpressure.
 bool receiveBle(BlePacket &packet) {
@@ -351,7 +304,7 @@ bool receiveBle(BlePacket &packet) {
             reply.key.day = v["day"].GetInt();
             reply.key.offset = v["offset"].GetInt();
             if (!packet.unwrap(v, CalendarEvents::MaxBody)) return false;
-            reply.wire = {Count, nullptr, int(packet.size), true, false, 0, 200, packet.doc.get()};
+            reply.parsed = packet.doc.get();
             if (xQueueSend(calendarRangeReply, &reply, 0) != pdTRUE) return false;
             packet.doc.release();
             return true;
@@ -397,107 +350,6 @@ void bindFirstWeather(const V &packet) {
         memcpy(weather.provider, provider.GetString(), provider.GetStringLength() + 1);
         weather.follow = 1;
         receiver.configure(weather.provider, weather.place, cfg.calendar, true);
-    }
-}
-void worker(void *) {
-    WiFi.persistent(false);
-    WiFi.mode(WIFI_STA);
-    WiFi.setAutoReconnect(false);
-    uint32_t retry = 1000, issued = 0, lastCalendarPoll = 0, lastNewsPoll = 0;
-    bool calendarPolled = false, newsPolled = false;
-    CalendarEvents::Request rangePolled;
-    uint32_t lastRangePoll = 0;
-    for (;;) {
-        if (WiFi.status() != WL_CONNECTED) {
-            link = Joining;
-            WiFi.begin(cfg.ssid, cfg.password);
-            for (unsigned i = 0; i < 80 && WiFi.status() != WL_CONNECTED; ++i)
-                delay(100);
-            if (WiFi.status() != WL_CONNECTED) {
-                link = Offline;
-                delay(retry);
-                retry = std::min(60000u, retry * 2);
-                continue;
-            }
-        }
-        const bool reconnecting = link.load() != Paired;
-        if (reconnecting)
-            link = Syncing;
-        Reply probe{};
-        int result = fetch("health", probe, 512);
-        if (result == 200 && !healthy(probe.body, probe.size))
-            result = -2;
-        free(probe.body);
-        if (result == 200) {
-            pollRange(rangePolled, lastRangePoll, reconnecting);
-            auto request = [&](Slot slot, const char *path, int limit) {
-                Reply msg{slot, nullptr, 0, false};
-                msg.id = ++issued;
-                if (slot == News) {
-                    newsPolled = true;
-                    lastNewsPoll = millis();
-                }
-                const int code = fetch(path, msg, limit, slot == News);
-                msg.http = code;
-                if (code != 200) {
-                    free(msg.body);
-                    msg.body = nullptr;
-                    msg.online = false;
-                }
-                Serial.printf("[SYNC] id=%u %s http=%d\n", msg.id, path, code);
-                deliver([&] { return xQueueSend(queue, &msg, pdMS_TO_TICKS(250)) == pdTRUE; },
-                        [&] {
-                            queuePeak = 3;
-                            link = Backpressure;
-                            Serial.printf("[SYNC] id=%u delivery=waiting\n", msg.id);
-                        });
-                queuePeak = std::max(queuePeak.load(), unsigned(uxQueueMessagesWaiting(queue)));
-                Serial.printf("[SYNC] id=%u delivery=queued\n", msg.id);
-                return code;
-            };
-            result = pollModules(
-                [&](Slot slot) {
-                    return enabled(slot) && (slot != News || reconnecting || !newsPolled ||
-                                             millis() - lastNewsPoll >= 60000);
-                },
-                [&](Slot slot) { return request(slot, paths[slot], int(cacheWireLimit(slot))); },
-                []() { return WiFi.status() == WL_CONNECTED; });
-            // Count identifies the optional projection reply. It is never a Receiver slot.
-            if (result == 200 && request(Count, "codex/usage-today", UsageTodayMaxBody) == 401)
-                result = 401;
-        }
-        if (calendarMailbox && result == 200 && (!calendarPolled || millis() - lastCalendarPoll >= 60000)) {
-            calendarPolled = true;
-            lastCalendarPoll = millis();
-            Reply snapshot{};
-            CalendarSnapshot calendar;
-            if (fetch("snapshot", snapshot, CalendarSnapshotMaxBytes, true) == 200 &&
-                readCalendarSnapshot(snapshot.body, snapshot.size, calendar))
-                xQueueOverwrite(calendarMailbox, &calendar);
-            free(snapshot.body);
-        }
-        // No new round can overtake its last receiver acknowledgement.
-        uint32_t waitStart = millis();
-        while (applied.load() != issued) {
-            if (millis() - waitStart >= 250)
-                link = Backpressure;
-            delay(10);
-        }
-        if (WiFi.status() != WL_CONNECTED)
-            result = -1;
-        bool failed = result != 200;
-        link = result == 401 ? Denied : failed ? Failure : Paired;
-        if (!failed)
-            retry = 1000;
-        uint32_t wait = failed ? retry : 15000;
-        if (failed)
-            retry = std::min(60000u, retry * 2);
-        const auto waitStarted = millis();
-        while (millis() - waitStarted < wait && WiFi.status() == WL_CONNECTED) {
-            if (!failed && calendarRequest)
-                pollRange(rangePolled, lastRangePoll, false);
-            delay(250);
-        }
     }
 }
 void invalidate(ProductData &ui) {
@@ -588,16 +440,10 @@ void begin(ProductData &ui) {
         auto *memory = heap_caps_malloc(sizeof(CalendarEvents::Cache), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (memory) {
             calendarRangeReply = xQueueCreate(1, sizeof(CalendarRangeReply));
-            if (calendarRangeReply)
-                calendarRequest = xQueueCreate(1, sizeof(CalendarEvents::Request));
-            if (calendarRequest) {
+            if (calendarRangeReply) {
                 rangeCache = new (memory) CalendarEvents::Cache{};
                 ui.calendarEvents = rangeCache;
             } else {
-                if (calendarRangeReply) {
-                    vQueueDelete(calendarRangeReply);
-                    calendarRangeReply = nullptr;
-                }
                 free(memory);
             }
         }
@@ -607,7 +453,7 @@ void begin(ProductData &ui) {
     else link = Failure;
 }
 void pollCalendar(ProductData &ui, const Navigation &nav, uint32_t now) {
-    if (!calendarRequest)
+    if (!rangeCache)
         return;
     static CalendarEvents::Request requested;
     static auto lastStatus = CalendarEvents::Status::Loading;
@@ -615,29 +461,27 @@ void pollCalendar(ProductData &ui, const Navigation &nav, uint32_t now) {
     const auto key = nav.page == Page::Calendar ?
         CalendarPage::request(nav.calendar, ui.rtc) : CalendarEvents::Request{};
     ui.calendarNow = now;
-    if (now - lastExpiry >= 1000) {
+    // view() checks age on each lookup. Only prune old slots to prevent millis()
+    // wraparound from reviving stale entries, including while Calendar is hidden.
+    if (now - lastExpiry >= CalendarEvents::CacheAge) {
         rangeCache->expire(now);
         lastExpiry = now;
     }
     if (!(key == requested)) {
         requested = key;
-        xQueueOverwrite(calendarRequest, &key);
         BleServer::setRequest(key.first, key.day, key.offset);
     }
     CalendarRangeReply reply{};
     if (xQueueReceive(calendarRangeReply, &reply, 0) == pdTRUE) {
-        std::unique_ptr<Doc> parsed(reply.wire.parsed);
+        std::unique_ptr<Doc> parsed(reply.parsed);
         if (key == reply.key) {
             CalendarEvents::Result result{};
-            if (reply.wire.http == 200 &&
-                (parsed ? CalendarEvents::readRangeValue(*parsed, key, result)
-                        : CalendarEvents::readRange(reply.wire.body, reply.wire.size, key, result)))
+            if (parsed && CalendarEvents::readRangeValue(*parsed, key, result))
                 rangeCache->apply(result, now);
             else
                 rangeCache->fault(key);
             changes.touch(Page::Calendar, now);
         }
-        free(reply.wire.body);
     }
     if (key.offset < 0)
         return;
@@ -680,7 +524,6 @@ void poll(ProductData &ui, uint32_t now) {
     int state = link.load();
     bool changed = false;
     if (state != previous) {
-        bool connected = state == Paired || state == Syncing || state == Denied || state == Failure || state == Backpressure;
         ui.wifi = WiFi.status() == WL_CONNECTED ? "Connected" : "Offline";
         ui.bridge = links[state];
         if (state != Paired && state != Syncing && state != Backpressure)
@@ -717,17 +560,18 @@ void poll(ProductData &ui, uint32_t now) {
         const auto previousNewsState = receiver.newsState;
         const auto previousNewsFault = receiver.newsFault;
         if (msg.body) {
-            bool contentChanged = false;
+            bool contentChanged = false, musicHeartbeat = false;
             const char *result =
                 receiver.accept(msg.body, msg.size, msg.slot, Origin::Bridge, utc(ui.rtc),
                                 msg.online && state != Failure && state != Denied &&
                                     state != Offline && state != Joining,
-                                msg.stale, &contentChanged, std::move(parsed), bindFirstWeather);
+                                msg.stale, &contentChanged, std::move(parsed), bindFirstWeather,
+                                &musicHeartbeat);
             Serial.printf("[SYNC] id=%u receiver=%s\n", msg.id, result);
             if (!strcmp(result, "OK")) {
                 changed = true;
                 if (contentChanged) {
-                    changes.touch(msg.slot, now);
+                    changes.touch(msg.slot, now, musicHeartbeat);
                     if (cacheAllowed(msg.slot, fsReady, msg.size)) {
                         free(pending[msg.slot].body);
                         pending[msg.slot] = msg;
@@ -777,9 +621,9 @@ void poll(ProductData &ui, uint32_t now) {
             break;
         }
     }
-    CalendarSnapshot calendar;
-    if (calendarMailbox && xQueueReceive(calendarMailbox, &calendar, 0) == pdTRUE) {
-        view.calendarSnapshot = calendar;
+    // The mailbox holds the latest value. A failed receive leaves the current
+    // snapshot intact and avoids zeroing a 1 KiB stack object on every poll.
+    if (calendarMailbox && xQueueReceive(calendarMailbox, &view.calendarSnapshot, 0) == pdTRUE) {
         changed = true;
         changes.touch(Calendar, now);
     }
@@ -833,7 +677,6 @@ void poll(ProductData &ui, uint32_t now) {
     lastResetClock = stamp;
     if (received) {
         Serial.printf("[SYNC] id=%u projection=%s\n", msg.id, changed ? "updated" : "unchanged");
-        applied.store(msg.id);
     }
 }
 
@@ -847,6 +690,7 @@ void flushPageChanges(ProductData &ui, uint32_t now) {
 }
 
 bool resetOnlyPending() { return changes.resetOnly(); }
+uint32_t visibleBatchWaitMs(uint32_t now, Page page) { return changes.visibleWaitMs(now, page); }
 bool pendingPageChanges(Page page) { return changes.pending(page); }
 void pagePresented(Page page) { changes.presented(page); }
 } // namespace BridgeClient

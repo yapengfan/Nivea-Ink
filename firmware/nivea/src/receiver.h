@@ -79,7 +79,7 @@ class Receiver {
     const char *accept(const char *, size_t, Slot expected, Origin, int64_t now, bool online,
                        bool sourceStale = false, bool *contentChanged = nullptr,
                        std::unique_ptr<Doc> parsed = nullptr,
-                       void (*bindWeather)(const V &) = nullptr);
+                       void (*bindWeather)(const V &) = nullptr, bool *musicHeartbeat = nullptr);
     Quality quality(Slot, int64_t now) const;
     Slot music(int64_t now) const;
     bool currentDay(Slot, int64_t now) const;

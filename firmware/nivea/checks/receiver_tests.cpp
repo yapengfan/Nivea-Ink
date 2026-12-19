@@ -76,6 +76,44 @@ void refreshCoalescingTests() {
     assert(!consumed.pending(Page::Overview) && consumed.pending(Page::Today));
     std::cout << "PASS refresh quiet window, maximum deferral, timer wrap and pending until presentation\n";
 }
+void musicHeartbeatTests() {
+    Receiver receiver;
+    ProductData ui;
+    Projection projection;
+    const auto song = read("examples/music.current.json");
+    const auto epoch = timestampMs("2026-11-28T15:00:00+08:00");
+    auto push = [&](Slot slot, const char *time, int elapsed, bool heartbeat, bool online = true,
+                    const char *title = "golden hour") {
+        auto wire = replace(replace(song, "15:00:00", time), "golden hour", title);
+        if (slot == PhoneMusic) wire = replace(wire, "computer", "phone");
+        bool changed = false, stampOnly = !heartbeat;
+        const auto now = epoch + elapsed * 1000LL;
+        expect(receiver.accept(wire.data(), wire.size(), slot, Origin::Bridge, now,
+                               online, false, &changed, nullptr, nullptr, &stampOnly), "OK");
+        assert(changed && stampOnly == heartbeat && receiver.entries[slot].at == now);
+        PageChanges pages;
+        pages.touch(slot, 0, stampOnly);
+        assert(pages.pending(Page::Music) && pages.pending(Page::Overview) == !heartbeat);
+        assert(pages.pending(Page::Connections) == (slot == PhoneMusic && !heartbeat));
+        projection.update(ui, receiver, now, false);
+        assert(receiver.music(now) == slot);
+        assert(std::string(ui.music.title.data, ui.music.title.size) == title);
+    };
+    push(ComputerMusic, "15:00:00", 0, false);
+    push(ComputerMusic, "15:00:35", 35, true);
+    push(ComputerMusic, "15:01:05", 65, true);
+    assert(strstr(projection.music, "15:01") && strstr(projection.overview, "Music live"));
+    push(PhoneMusic, "15:01:06", 66, false);
+    push(PhoneMusic, "15:01:09", 69, true);
+    push(ComputerMusic, "15:01:10", 70, false); // Same content but newest source changes.
+    push(ComputerMusic, "15:01:11", 71, false, true, "new title");
+    push(ComputerMusic, "15:02:12", 132, false, true, "new title"); // TTL crossed.
+    push(ComputerMusic, "15:02:13", 133, false, false, "new title");
+    assert(strstr(projection.overview, "Music cache"));
+    push(ComputerMusic, "15:02:14", 134, false, true, "new title");
+    assert(strstr(projection.overview, "Music live"));
+    std::cout << "PASS music heartbeat, details stamp, source tie-break, track, TTL and quality changes\n";
+}
 void quotaBatchTests() {
     Receiver receiver;
     ProductData ui;
@@ -450,6 +488,7 @@ int newsWire(const char *output, const char *freshness = nullptr) {
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--quota-batch")) {
         refreshCoalescingTests();
+        musicHeartbeatTests();
         quotaBatchTests();
         ResetTests::run();
         return 0;
@@ -602,6 +641,7 @@ int main(int argc, char **argv) {
     calendarConfigTests();
     newsTests();
     refreshCoalescingTests();
+    musicHeartbeatTests();
     quotaBatchTests();
     weatherPolicyTests();
     ResetTests::run();
