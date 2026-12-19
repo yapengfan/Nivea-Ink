@@ -15,6 +15,7 @@
 #include <xtensa/core-macros.h>
 
 #include <string.h>
+#include <esp_timer.h>
 
 /******************************************************************************/
 /***        macro definitions                                               ***/
@@ -49,6 +50,34 @@ typedef struct
 /******************************************************************************/
 
 static epd_config_register_t config_reg;
+
+// The H716 routes U3.QP5 (legacy scan-direction bit) to PWR_EN.
+// Record changes outside the row/phase hot path. Only the synchronous
+// presenter changes or samples the supply, never the EPD workers.
+static bool supply_enabled;
+static uint64_t supply_start, supply_elapsed;
+
+static void supply_command(bool enabled)
+{
+    if (enabled == supply_enabled)
+        return;
+    uint64_t now = (uint64_t)esp_timer_get_time();
+    if (enabled)
+        supply_start = now;
+    else
+        supply_elapsed += now - supply_start;
+    supply_enabled = enabled;
+}
+
+bool epd_supply_enabled(void)
+{
+    return supply_enabled;
+}
+
+uint64_t epd_supply_on_us(void)
+{
+    return supply_elapsed + (supply_enabled ? (uint64_t)esp_timer_get_time() - supply_start : 0);
+}
 
 /******************************************************************************/
 /***        exported functions                                              ***/
@@ -126,6 +155,7 @@ void epd_base_init(uint32_t epd_row_width)
     fast_gpio_set_lo(CFG_STR);
 
     push_cfg(&config_reg);
+    supply_command(config_reg.ep_scan_direction);
 
     // Setup I2S
     i2s_bus_config i2s_config;
@@ -151,6 +181,7 @@ void epd_poweron()
 {
     config_reg.ep_scan_direction = true;
     config_reg.power_disable = false;
+    supply_command(config_reg.ep_scan_direction);
     push_cfg(&config_reg);
     busy_delay(100 * 240);
     config_reg.neg_power_enable = true;
@@ -183,6 +214,7 @@ void epd_poweroff_all()
 {
     memset(&config_reg, 0, sizeof(config_reg));
     push_cfg(&config_reg);
+    supply_command(config_reg.ep_scan_direction);
 }
 
 void epd_start_frame()

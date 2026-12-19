@@ -7,6 +7,7 @@ using Delivery = bool (*)(Sync::BlePacket &);
 void begin(Delivery);
 void poll();
 void pollBeforeWave();
+void reportTraffic();
 uint32_t nextWaitMs(uint32_t now);
 void stopForSleep();
 bool connected();

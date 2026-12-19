@@ -10,6 +10,8 @@
 #include <utilities.h>
 #include "ble_server.h"
 #include "power_button.h"
+#include "power_stats.h"
+#include <esp_system.h>
 #endif
 #include "loop_wake.h"
 #include "application.h"
@@ -99,6 +101,26 @@ void readClock(uint32_t now) {
     lastClockRead = now;
 }
 #if defined(ARDUINO_ARCH_ESP32)
+void reportEnergy(bool final = false) {
+    auto &c = Energy::counts();
+    const uint32_t now = millis();
+    if (!final && now - c.lastReport < 60000) return;
+    c.lastReport = now;
+    c.cpu.change(now, c.cpu.mhz, c.cpu.burst);
+    // No NVS writes, additional sampling or periodic wake source.
+    Serial.printf("[ENERGY] t_ms=%u fast_ms=%llu slow_ms=%llu other_ms=%llu ble_only_ms=%llu boosts=%u loops=%u\n",
+                  unsigned(now), c.cpu.fast, c.cpu.slow, c.cpu.other, c.cpu.bleOnly,
+                  unsigned(c.cpu.bursts), unsigned(c.loops));
+    Serial.printf("[ENERGY] full=%u full_ms=%llu partial=%u partial_ms=%llu failed=%u failed_ms=%llu skips=%u\n",
+                  unsigned(c.full), c.fullMs, unsigned(c.partial), c.partialMs, unsigned(c.failed),
+                  c.failedMs, unsigned(unchangedFrames));
+    Serial.printf("[ENERGY] samples=%u invalid=%u last_mv=%d min_mv=%d reset=%d brownout=%u shutdown=%u\n",
+                  unsigned(c.samples), unsigned(c.invalid), c.lastMv, c.minMv, int(esp_reset_reason()),
+                  unsigned(esp_reset_reason() == ESP_RST_BROWNOUT), unsigned(final));
+    Serial.printf("[ENERGY] epd_enable_us=%llu enabled=%u\n",
+                  epd_supply_on_us(), unsigned(epd_supply_enabled()));
+    BleServer::reportTraffic();
+}
 void shutdownDevice() {
     constexpr auto key = gpio_num_t(BUTTON_1);
     static_assert(BUTTON_1 == 21, "H716 wake button");
@@ -117,6 +139,7 @@ void shutdownDevice() {
         return;
     }
     // Called only between synchronous presentations. No new display or BLE poll follows.
+    reportEnergy(true);
     BleServer::stopForSleep();
     if (displayReady) epd_poweroff_all();
     detachInterrupt(digitalPinToInterrupt(BUTTON_1));
@@ -288,6 +311,7 @@ void present() {
         const bool ok = clockReady && (partial ? display.refreshPartial(candidatePlan, timing)
                                                : display.refresh(&timing));
 #if defined(ARDUINO_ARCH_ESP32)
+        Energy::counts().panel(ok, partial, timing.totalMs);
         if (capturing) {
             const bool stable = visiblePage == pageId && (isolated || batteryOnly);
             // Controls must have the same meaning on the previous and new
@@ -379,6 +403,7 @@ void setup() {
     Power::begin(millis());
 #if defined(ARDUINO_ARCH_ESP32)
     state.battery = Battery::sample();
+    Energy::counts().sample(state.battery.mv);
     lastBatterySample = millis();
 #endif
     state.art = &localArt();
@@ -433,6 +458,9 @@ void loop() {
     if (Battery::due(now, lastBatterySample, lastPanelOff)) {
         lastBatterySample = now;
         state.battery = Battery::sample();
+#if defined(ARDUINO_ARCH_ESP32)
+        Energy::counts().sample(state.battery.mv);
+#endif
         if (state.battery.needsRefresh(shownBattery))
             requestedSources |= uint16_t(RefreshSource::Battery);
     }
@@ -447,5 +475,9 @@ void loop() {
         firstLoop = false;
         logLoopStack("first_loop_complete");
     }
+#if defined(ARDUINO_ARCH_ESP32)
+    ++Energy::counts().loops;
+    reportEnergy();
+#endif
     LoopWake::wait(nextLoopWaitMs(millis()));
 }

@@ -18,6 +18,7 @@
 #include "ble_server.h"
 #include "loop_wake.h"
 #include "deadline.h"
+#include "power_stats.h"
 
 namespace {
 BleServer::Delivery g_delivery = nullptr;
@@ -88,6 +89,10 @@ std::atomic<bool> g_lowPower{false};
 bool g_advertisingLowPower = false;
 constexpr uint32_t AdvertisingRetryMs = 1000;
 uint32_t g_advertisingCheckedAt = 0;
+// NimBLE callbacks count GATT payloads. Only the presenter submits ACKs.
+std::atomic<uint32_t> g_rxChunks{0}, g_rxBytes{0};
+uint32_t g_acks = 0, g_ackBytes = 0;
+void linkState(Energy::Link state) { Energy::counts().link.change(millis(), state); }
 
 // updateConnParams() only requests a change. Sample the negotiated GAP
 // descriptor after settling, on an existing poll (never a separate wake).
@@ -129,6 +134,7 @@ void maintainAdvertising(uint32_t now) {
     auto *advertising = NimBLEDevice::getAdvertising();
     const bool lowPower = g_lowPower.load();
     const bool active = advertising->isAdvertising();
+    linkState(active ? Energy::Link::Advertising : Energy::Link::Down);
     if (active && g_advertisingLowPower == lowPower)
         return;
 
@@ -141,7 +147,9 @@ void maintainAdvertising(uint32_t now) {
     advertising->setMaxInterval(lowPower ? 1600 : 320);
     if (BleServer::connected())
         return;
+    linkState(Energy::Link::Down);
     if (advertising->start()) {
+        linkState(Energy::Link::Advertising);
         g_advertisingLowPower = lowPower;
         Serial.printf("[BLE] Advertising active: mode=%s\n", lowPower ? "standby" : "active");
     } else {
@@ -212,6 +220,8 @@ void sendAckNotification(const std::string &payload, const uint32_t *completedAt
     }
     g_ackChar->setValue(reinterpret_cast<const uint8_t *>(payload.data()), payload.size());
     g_ackChar->notify();
+    ++g_acks;
+    g_ackBytes += payload.size();
     if (completedAt)
         Serial.printf("[BLE] ACK submitted rx_to_notify_ms=%u bytes=%u\n",
                       unsigned(millis() - *completedAt), unsigned(payload.size()));
@@ -309,6 +319,8 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
         const auto raw = pCharacteristic->getValue();
         const auto *bytes = raw.data();
         const size_t len = raw.size();
+        g_rxChunks.fetch_add(1, std::memory_order_relaxed);
+        g_rxBytes.fetch_add(len, std::memory_order_relaxed);
 
         BlePoc::ChunkHeader hdr{};
         if (!BlePoc::decodeHeader(bytes, len, hdr)) {
@@ -522,6 +534,8 @@ void BleServer::pollBeforeWave() {
 
 void BleServer::poll() {
     if (!g_mutex || !ready()) return;
+    if (connected()) linkState(Energy::Link::Connected);
+    else if (Energy::counts().link.state == Energy::Link::Connected) linkState(Energy::Link::Down);
     maintainAdvertising(millis());
     ConnectionEvent connEvt{};
     PendingAck errAck{};
@@ -590,6 +604,14 @@ void BleServer::setRequest(int first, int day, int offset) {
     char out[128];
     snprintf(out, sizeof out, "{\"first\":%d,\"day\":%d,\"offset\":%d}", first, day, offset);
     setJsonValue(g_requestChar, out);
+}
+
+void BleServer::reportTraffic() {
+    auto &radio = Energy::counts().link;
+    linkState(radio.state);
+    Serial.printf("[ENERGY] adv_ms=%llu link_ms=%llu adv_starts=%u links=%u rx_chunks=%u rx_B=%u ack=%u ack_B=%u\n",
+                  radio.advertising, radio.connected, unsigned(radio.starts), unsigned(radio.connects),
+                  unsigned(g_rxChunks.load()), unsigned(g_rxBytes.load()), unsigned(g_acks), unsigned(g_ackBytes));
 }
 
 void BleServer::stopForSleep() {

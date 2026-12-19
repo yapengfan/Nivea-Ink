@@ -6,6 +6,7 @@
 #include <Arduino.h>
 #include <esp32-hal-cpu.h>
 #include "deadline.h"
+#include "power_stats.h"
 
 namespace {
 constexpr uint32_t UserIdleMs = 60000;
@@ -58,6 +59,7 @@ void Power::begin(uint32_t now) {
     displayBoost = bleHeld = radioIdle = false;
     currentMode = Mode::Uninitialized;
     setClock(now, 240);
+    Energy::counts().cpu.change(millis(), getCpuFrequencyMhz(), false);
 }
 
 void Power::noteUserActivity(uint32_t now) {
@@ -70,7 +72,9 @@ bool Power::noteWork(uint32_t now) {
     // The caller executes the entire synchronous waveform before update().
     // A display-only transaction need not renegotiate the radio or wake touch.
     displayBoost = true;
-    return setClock(now, 240);
+    const bool ready = setClock(now, 240);
+    Energy::counts().cpu.change(millis(), getCpuFrequencyMhz(), false);
+    return ready;
 }
 
 void Power::update(uint32_t now) {
@@ -95,6 +99,7 @@ void Power::update(uint32_t now) {
 
     if (changeMode || displayBoost || failedTarget)
         setClock(now, active ? 240 : 80);
+    Energy::counts().cpu.change(millis(), getCpuFrequencyMhz(), bleBurst && !userHeld);
     displayBoost = false;
     if (changeMode)
         Input::setLowPower(!active);

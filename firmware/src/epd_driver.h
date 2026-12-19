@@ -111,6 +111,11 @@ void epd_clear();
 
 void epd_poweroff_all();
 
+/** H716 QP5 command state and accumulated ON time. Presenter task only.
+ *  Includes an ongoing interval. This cannot measure current or rail voltage. */
+bool epd_supply_enabled(void);
+uint64_t epd_supply_on_us(void);
+
 /**
  * @brief Clear an area by flashing it.
  *
