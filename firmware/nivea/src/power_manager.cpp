@@ -174,13 +174,20 @@ uint32_t Power::nextWaitMs(uint32_t now) {
 #if defined(NIVEA_AUTO_PM)
     if (interactive)
         wait = Deadline::sooner(wait, Deadline::after(now, lastUserActivity, InteractionMs));
-    if (discoveryHeld)
-        wait = Deadline::sooner(wait, Deadline::after(now, lastUserActivity, DiscoveryMs));
-#endif
+    // DFS automatically drops the cores on block. The BLE activity
+    // indicator expires on the next regular pass, without a 100/500 ms
+    // wake just for accounting. Only the last radio lease changes GAP.
+    if (discoveryHeld || bulkHeld) {
+        const auto discovery = discoveryHeld ? Deadline::after(now, lastUserActivity, DiscoveryMs) : 0;
+        const auto train = bulkHeld ? Deadline::after(now, lastBulk, BleRadioHoldMs) : 0;
+        wait = Deadline::sooner(wait, Deadline::both(discovery, train));
+    }
+#else
     if (bleHeld && !userHeld)
         wait = Deadline::sooner(wait, Deadline::after(now, lastBleActivity, bulkHeld ? BleCpuHoldMs : SingleWriteMs));
     if (bulkHeld)
         wait = Deadline::sooner(wait, Deadline::after(now, lastBulk, BleRadioHoldMs));
+#endif
     if (failedTarget)
         wait = Deadline::sooner(wait, Deadline::after(now, failedAt, RetryMs));
     return wait;

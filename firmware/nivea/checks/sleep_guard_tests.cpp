@@ -44,6 +44,9 @@ int main() {
     m.test(250, "W");
     m.powered = false; m.levelsOk = false;
     m.test(250, "AW");
+    m.path.clear();
+    AutoSleep::wait(m, 1000);
+    assert(m.waitMs==250 && m.path=="AW" && m.awake && !m.armed);
     m.levelsOk = true; m.releaseOk = false;
     m.test(250, "AUDW");
     m.releaseOk = true;

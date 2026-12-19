@@ -12,6 +12,9 @@
 #include "power_button.h"
 #include "power_stats.h"
 #include "sleep_guard.h"
+#if defined(NIVEA_AUTO_PM)
+#include <HWCDC.h>
+#endif
 #include <esp_system.h>
 #endif
 #include "loop_wake.h"
@@ -103,6 +106,7 @@ void readClock(uint32_t now) {
 }
 #if defined(ARDUINO_ARCH_ESP32)
 void reportEnergy(bool final = false) {
+#if NIVEA_POWER_TRACE
     auto &c = Energy::counts();
     const uint32_t now = millis();
     if (!final && now - c.lastReport < 60000) return;
@@ -112,6 +116,7 @@ void reportEnergy(bool final = false) {
 #if defined(NIVEA_AUTO_PM)
     // IDF changes frequencies in idle/ISR context. Point samples do not
     // measure dwell in this build. Use PM profiling and wrapped calls.
+    if (!HWCDC::isPlugged() || !Serial) return;
     AutoSleep::report();
     Serial.printf("[ENERGY] t_ms=%u ble_only_request_ms=%llu boosts=%u loops=%u\n",
                   unsigned(now), c.cpu.bleOnly, unsigned(c.cpu.bursts), unsigned(c.loops));
@@ -129,6 +134,9 @@ void reportEnergy(bool final = false) {
     Serial.printf("[ENERGY] epd_enable_us=%llu enabled=%u\n",
                   epd_supply_on_us(), unsigned(epd_supply_enabled()));
     BleServer::reportTraffic();
+#else
+    (void)final;
+#endif
 }
 void shutdownDevice() {
     constexpr auto key = gpio_num_t(BUTTON_1);
@@ -210,14 +218,25 @@ bool needsFrame() {
                             visiblePage != navigation.page || visibleRevision != state.revision[index]);
 }
 uint32_t displayWait(uint32_t now) {
-    return Deadline::both(refresh.nextWaitMs(now), Deadline::after(now, displayFailedAt, displayRetryDelay));
+    const auto gate = Deadline::both(refresh.nextWaitMs(now), Deadline::after(now, displayFailedAt, displayRetryDelay));
+    // Share an imminent visible batch only for a routine isolated ADC
+    // update. No delay for alerts, interaction, RTC, retries or Focus.
+    if (!displayRetryDelay && now - lastBatterySample < 250 && requestedSources == uint16_t(RefreshSource::Battery) &&
+        visiblePage == navigation.page && visibleRevision == state.revision[int(visiblePage)] &&
+        !state.refreshSources[int(visiblePage)] && state.battery.level() == shownBattery.level() &&
+        BridgeClient::pendingPageChanges(visiblePage)) {
+        const auto batch = BridgeClient::visibleBatchWaitMs(now, visiblePage);
+        if (batch <= 250 - (now - lastBatterySample)) return Deadline::both(gate, batch);
+    }
+    return gate;
 }
 // Recompute after synchronous waveforms. An expired deadline gets a one-tick
 // yield, and off-screen dirty bits never keep the owner task spinning.
 uint32_t nextLoopWaitMs(uint32_t now) {
-    uint32_t wait = Deadline::after(now, lastClockRead, 1000);
+    const auto clock = Deadline::after(now, lastClockRead, 1000);
+    const auto battery = Battery::nextWaitMs(now, lastBatterySample, lastPanelOff);
+    uint32_t wait = Deadline::sooner(clock, Battery::alignWait(battery, clock));
     wait = Deadline::sooner(wait, focus.nextWaitMs(now));
-    wait = Deadline::sooner(wait, Battery::nextWaitMs(now, lastBatterySample, lastPanelOff));
     wait = Deadline::sooner(wait, Input::nextWaitMs(now));
     wait = Deadline::sooner(wait, Power::nextWaitMs(now));
     wait = Deadline::sooner(wait, BridgeClient::nextWaitMs(now, navigation.page));

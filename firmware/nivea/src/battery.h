@@ -44,6 +44,11 @@ inline Reading filter(int (&samples)[11]) {
 inline uint32_t nextWaitMs(uint32_t now, uint32_t last, uint32_t panelOff) {
     return Deadline::both(Deadline::after(now, last, 60000), Deadline::after(now, panelOff, 1500));
 }
+// A normal minute sample may join a slightly later RTC tick. Do not
+// extend an overdue sample or sample early during panel settling.
+constexpr uint32_t alignWait(uint32_t sample, uint32_t rtc) {
+    return sample && rtc > sample && rtc - sample <= 250 ? rtc : sample;
+}
 inline bool due(uint32_t now, uint32_t last, uint32_t panelOff) {
     return !nextWaitMs(now, last, panelOff);
 }

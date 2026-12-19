@@ -50,6 +50,7 @@ void flushPageChanges(ProductData &ui, uint32_t now) {
             ui.changed(Page(i), RefreshSource::SyncBatch);
 }
 bool resetOnlyPending() { return background.resetOnly(); }
+uint32_t visibleBatchWaitMs(uint32_t now, Page page) { return background.visibleWaitMs(now, page); }
 bool pendingPageChanges(Page page) { return background.pending(page); }
 void pagePresented(Page page) { background.presented(page); }
 }
@@ -442,6 +443,8 @@ void deadlineTests() {
     assert(key.update(true, start + 2040) == PowerButton::Shutdown);
     assert(key.nextWaitMs(start + 2040) == UINT32_MAX);
     assert(Battery::nextWaitMs(start + 60000, start, start + 59400) == 900);
+    assert(Battery::alignWait(0, 220) == 0 && Battery::alignWait(900, 650) == 900);
+    assert(Battery::alignWait(650, 900) == 900 && Battery::alignWait(650, 901) == 650);
     RefreshGate gate;
     gate.presented(start);
     assert(gate.nextWaitMs(start + 329) == 1 && gate.allows(start + 330));

@@ -48,11 +48,17 @@ void disarmLightWake(){assert(locks[0]==1&&irq);irq=false;}
 }
 extern "C" int __real_esp_light_sleep_start(){mask|=2;nowUs+=19000;return int(failSleep);}
 extern "C" int __wrap_esp_light_sleep_start();
+#define RTC_GPIO_TRIG_EN 4
+#define RTC_TIMER_TRIG_EN 8
+#define RTC_BT_TRIG_EN 1024
+unsigned rawWake=8;
+unsigned rtc_cntl_ll_get_wakeup_cause(){return rawWake;}
 namespace LoopWake {
-void wait(uint32_t ms){
+bool wait(uint32_t ms){
     assert(ms==20);
     if(expectedSleep) {assert(irq&&!locks[0]&&!locks[1]&&(mask&1)); __wrap_esp_light_sleep_start();}
     else assert(!irq);
+    return false;
 }}
 #include "sleep_guard.cpp"
 int main(int argc,char **argv){
@@ -71,6 +77,13 @@ int main(int argc,char **argv){
         expectedSleep=true;failSleep=!strcmp(argv[1],"reject");AutoSleep::waitForWork(20);
         assert(!irq&&mask==7&&locks[0]==1&&allowed==1);
         assert(slept==unsigned(!failSleep)&&rejected==unsigned(failSleep)&&sleptUs==(failSleep?0:19000));
+    }
+    if (expectedSleep && !failSleep) {
+        assert(causes[0]==1 && durations[1]==1 && longestUs==19000);
+        rawWake=4;AutoSleep::waitForWork(20);
+        rawWake=1024;AutoSleep::waitForWork(20);
+        rawWake=12;AutoSleep::waitForWork(20);
+        assert(causes[1]==1 && causes[2]==1 && causes[3]==1 && durations[1]==4 && sleptUs==76000);
     }
     AutoSleep::shutdown();
     assert(mask==4&&deep&&locks[0]&&!locks[1]);

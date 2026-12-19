@@ -66,6 +66,8 @@ int main() {
         advance(1);
         assert(!leased && !inhibit && touchIdle && !radioIdle && mode("ACTIVE"));
         assert(Power::nextWaitMs(tick) == 7000);
+        bleWrite(); // expires before discovery, no intermediate radio notification
+        assert(Power::nextWaitMs(tick) == 7000);
         advance(7000);
         assert(radioIdle && mode("ACTIVE"));
         bleWrite();
@@ -80,6 +82,13 @@ int main() {
         lastBle = tick;
         advance(0);
         assert(!leased && radioIdle && touchIdle);
+        assert(Power::nextWaitMs(tick) == UINT32_MAX);
+        advance(1000);
+        assert(mode("CONNECTED_IDLE"));
+        bleWrite();
+        assert(Power::nextWaitMs(tick) == 2500);
+        advance(2500);
+        assert(radioIdle);
         rejectSet = true;
         assert(!Power::noteWork(tick) && !leased);
         advance(0);

@@ -284,6 +284,14 @@ void Input::endCapture(GestureReader &reader, bool sameView, bool safeTap) {
 
 uint32_t Input::nextWaitMs(uint32_t now) {
     if (captured.pending() || keyPending() || touchPending.load()) return 0;
+#if defined(NIVEA_AUTO_PM)
+    // Edge interrupt while awake, level wake in sleep. Only a healthy
+    // idle line can borrow the mandatory <=1 s RTC visit for the backup
+    // read. Pending IRQs, contact tracking and buttons keep their deadlines.
+    if (touchReady && !wasTouched && pollIntervalMs > PollIntervalMs &&
+        digitalRead(TOUCH_INT) != int(touchEdge == GPIO_INTR_POSEDGE))
+        return button.nextWaitMs(now);
+#endif
     const uint32_t fallback = touchReady
         ? Deadline::after(now, previousPoll, wasTouched ? PollIntervalMs : pollIntervalMs)
         : UINT32_MAX;
@@ -316,6 +324,9 @@ void Input::disarmLightWake() {
     gpio_set_intr_type(keyPin, GPIO_INTR_ANYEDGE);
     gpio_set_intr_type(touchPin, touchEdge);
     wakeArmed = false;
+    // A level wake can precede the edge ISR during the handoff.
+    if (digitalRead(TOUCH_INT) == int(touchEdge == GPIO_INTR_POSEDGE))
+        touchPending.store(true);
 }
 
 bool Input::armLightWake() {
