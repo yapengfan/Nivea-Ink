@@ -1,6 +1,8 @@
 # Build from source
 
-V0.45 provides firmware sources and a packaged Windows Bridge. Use the documentation at the release tag with the corresponding sources.
+The [V0.46 baseline](baselines/Nivea-Ink-Project-Baseline-v0.46.md) uses the [H716 automatic PM build](../firmware/auto-pm/README.md) at `587af16`. Its isolated ESP-IDF 4.4.7 build includes the Arduino core, NimBLE-Arduino 1.4.3, tickless idle and BLE modem sleep. The accepted artifact is `nivea_pm.bin`, archived as `H716-BATTERY-HEADER-01.bin`. The build checks that `CONFIG_ESP_PHY_MAC_BB_PD` stays disabled.
+
+The conventional PlatformIO recipe below uses precompiled SDK libraries without the automatic PM configuration. For the V0.45 release, use the [matching tagged instructions](https://github.com/yapengfan/Nivea-Ink/blob/nivea-ink-v0.45/docs/BUILD_FROM_SOURCE.md).
 
 ## Requirements
 
@@ -19,6 +21,8 @@ V0.45 provides firmware sources and a packaged Windows Bridge. Use the documenta
 - The repository Bridge source and requirements.
 
 ## Firmware build
+
+For the conventional PlatformIO variant only, follow these steps. Use the separate automatic PM instructions above for V0.46.
 
 From the repository root:
 

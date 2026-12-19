@@ -2,6 +2,8 @@
 
 Use the [V0.45 release](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45) with the [validated firmware and Bridge identities](RELEASES.md).
 
+The asset list here applies to V0.45. See the [V0.46 baseline](baselines/Nivea-Ink-Project-Baseline-v0.46.md) for the current source, automatic PM build and compatible Bridge.
+
 ## 1. Release assets
 
 | File | Contents |
@@ -74,7 +76,7 @@ The H716 boots and advertises as **Nivea-Ink**. If the screen stays blank or boo
 
 ### Existing installation
 
-Only the matching PERF-01～04 installation supports this [in-place update and rollback](../bridge/Bridge/README-UPDATE.md). Extract to a separate directory and run `.\Update-Bridge.cmd -CheckOnly` inside `Bridge`. Stop on an identity mismatch. Skip first-time setup and key creation for an existing installation.
+Use the [V0.45 updater](https://github.com/yapengfan/Nivea-Ink/blob/nivea-ink-v0.45/bridge/Bridge/README-UPDATE.md) only with the matching PERF-01～04 installation. The [updater on main](../bridge/Bridge/README-UPDATE.md) requires POWER-OPT-FINAL. Follow the instructions shipped with the intended package. Extract to a separate directory and run `.\Update-Bridge.cmd -CheckOnly` inside `Bridge`. Stop on an identity mismatch. Skip first-time setup and key creation for an existing installation.
 
 ### Extract and set up for a new installation
 

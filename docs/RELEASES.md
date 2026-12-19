@@ -1,10 +1,27 @@
 # 发布件与交付身份索引
 
+## V0.46 · 2026-12-19 · 主线基线归档
+
+[代码合并点 587af16](https://github.com/yapengfan/Nivea-Ink/commit/587af161a4ae81a6f71856f1116c085c533b9195) · [完整基线](baselines/Nivea-Ink-Project-Baseline-v0.46.md) · [实机验收、证据与回退链](verification/POWER-OPT-V0.46.md)
+
+H716 应用对应 `bf83984`，Windows BLE Bridge 0.1.14 对应 `9bef7b0`。本次只更新 Git 主线文档和本机维护档案，未另发 GitHub Release。下表为本机归档摘要。源码 ZIP 导出自合并提交，之后提交的基线文档另存。
+
+| 文件 | 用途 | SHA-256 |
+| --- | --- | --- |
+| `Nivea-Ink-V0.46-587af16-source.zip` | 功能源码快照 | `1e1c2bced05bfe4d23bbcee5ef4ac7a6bae91984bbf09ebb386d325d4fa79099` |
+| `Nivea-Ink-Bridge-0.1.14-POWER-OPT-ADVANCED-01.zip` | 原 Bridge 更新包 | `f85ac81a4fe3343b2e27b00bfc81de09b4251a663da1f71aa5be53d0d7074df3` |
+| `H716-BATTERY-HEADER-01.bin` | 5,833,472 B 应用 | `0c97a94353e6031544f87a6871162710b5a41f0ca0e8ddc9e73f604667cf42e8` |
+| `bf83984-app0.bin` | 6,553,600 B 实机整槽读回 | `9b18d3ccf4c6c6de92ee1066c535d54f0fd76846863b49e0c7bbd1b266e7138b` |
+
+用户确认指示电量 4 小时下降 18 个百分点。完整续航、实际整板功耗仍待测量。直接回退固件为 `9241b44`，共用当前 Bridge。本机归档目录 `outputs/Nivea-Ink-V0.46/` 保留带 SHA-256 清单的应用、读回、源码、ELF、MAP、桥接程序、原始记录和各级回退副本。
+
+---
+
 ## V0.45 · 2026-12-18
 
 [GitHub Release](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45) · [完整基线](baselines/Nivea-Ink-Project-Baseline-v0.45.md) · [性能及验收](verification/PERF-01-13-V0.45.md)
 
-正式分支 `main`。标签 `nivea-ink-v0.45` 包含发布文档。设备运行 `9f312c7`，Windows BLE Bridge 0.1.14 运行 `e3b1ac8`。已验收版本以提交及摘要为准。
+正式分支 `main`。标签 `nivea-ink-v0.45` 包含发布文档。该版设备运行 `9f312c7`，Windows BLE Bridge 0.1.14 运行 `e3b1ac8`。已验收版本以提交及摘要为准。
 
 | 文件 | 用途 | SHA-256 |
 | --- | --- | --- |

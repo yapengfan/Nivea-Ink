@@ -25,7 +25,7 @@ Keep the firmware and Bridge versions paired. After flashing, the H716 advertise
 
 ## 3. Install the Windows Bridge
 
-For a supported existing PERF-01～04 installation use [Update-Bridge.cmd](../bridge/Bridge/README-UPDATE.md) instead of the first-time setup and pairing steps below.
+For a supported PERF-01～04 installation upgrading to V0.45, follow the [V0.45 update guide](https://github.com/yapengfan/Nivea-Ink/blob/nivea-ink-v0.45/bridge/Bridge/README-UPDATE.md). The [current updater](../bridge/Bridge/README-UPDATE.md) requires POWER-OPT-FINAL. Skip first-time pairing for existing installations.
 
 1. Download and extract `Nivea-Ink-Windows-Bridge.zip` from the current release.
 2. Open `Bridge` in the deployment ZIP. The full source tree uses `bridge\Bridge`.
