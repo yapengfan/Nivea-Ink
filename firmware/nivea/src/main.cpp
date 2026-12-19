@@ -11,6 +11,7 @@
 #include "ble_server.h"
 #include "power_button.h"
 #include "power_stats.h"
+#include "sleep_guard.h"
 #include <esp_system.h>
 #endif
 #include "loop_wake.h"
@@ -108,9 +109,17 @@ void reportEnergy(bool final = false) {
     c.lastReport = now;
     c.cpu.change(now, c.cpu.mhz, c.cpu.burst);
     // No NVS writes, additional sampling or periodic wake source.
+#if defined(NIVEA_AUTO_PM)
+    // IDF changes frequencies in idle/ISR context. Point samples do not
+    // measure dwell in this build. Use PM profiling and wrapped calls.
+    AutoSleep::report();
+    Serial.printf("[ENERGY] t_ms=%u ble_only_request_ms=%llu boosts=%u loops=%u\n",
+                  unsigned(now), c.cpu.bleOnly, unsigned(c.cpu.bursts), unsigned(c.loops));
+#else
     Serial.printf("[ENERGY] t_ms=%u fast_ms=%llu slow_ms=%llu other_ms=%llu ble_only_ms=%llu boosts=%u loops=%u\n",
                   unsigned(now), c.cpu.fast, c.cpu.slow, c.cpu.other, c.cpu.bleOnly,
                   unsigned(c.cpu.bursts), unsigned(c.loops));
+#endif
     Serial.printf("[ENERGY] full=%u full_ms=%llu partial=%u partial_ms=%llu failed=%u failed_ms=%llu skips=%u\n",
                   unsigned(c.full), c.fullMs, unsigned(c.partial), c.partialMs, unsigned(c.failed),
                   c.failedMs, unsigned(unchangedFrames));
@@ -139,6 +148,9 @@ void shutdownDevice() {
         return;
     }
     // Called only between synchronous presentations. No new display or BLE poll follows.
+#if defined(NIVEA_AUTO_PM)
+    AutoSleep::shutdown();
+#endif
     reportEnergy(true);
     BleServer::stopForSleep();
     if (displayReady) epd_poweroff_all();
@@ -479,5 +491,9 @@ void loop() {
     ++Energy::counts().loops;
     reportEnergy();
 #endif
+#if defined(NIVEA_AUTO_PM)
+    AutoSleep::waitForWork(nextLoopWaitMs(millis()));
+#else
     LoopWake::wait(nextLoopWaitMs(millis()));
+#endif
 }

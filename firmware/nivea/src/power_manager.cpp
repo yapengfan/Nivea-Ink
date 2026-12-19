@@ -7,6 +7,7 @@
 #include <esp32-hal-cpu.h>
 #include "deadline.h"
 #include "power_stats.h"
+#include "sleep_guard.h"
 
 namespace {
 constexpr uint32_t UserIdleMs = 60000;
@@ -37,6 +38,13 @@ const char *modeName(Power::Mode mode) {
 // Only the application task changes the CPU clock. A failed transition is
 // retried at a bounded rate; never drive the panel on an unverified clock.
 bool setClock(uint32_t now, uint32_t target) {
+#if defined(NIVEA_AUTO_PM)
+    if (failedTarget == target && Deadline::after(now, failedAt, RetryMs)) return false;
+    if (AutoSleep::requestFast(target == 240)) {
+        failedTarget = 0;
+        return true;
+    }
+#else
     if (getCpuFrequencyMhz() == target) {
         failedTarget = 0;
         return true;
@@ -47,6 +55,7 @@ bool setClock(uint32_t now, uint32_t target) {
         failedTarget = 0;
         return true;
     }
+#endif
     failedTarget = target;
     failedAt = now;
     Serial.printf("[POWER] CPU change failed: requested=%u MHz actual=%u MHz\n",
@@ -56,6 +65,9 @@ bool setClock(uint32_t now, uint32_t target) {
 }
 
 void Power::begin(uint32_t now) {
+#if defined(NIVEA_AUTO_PM)
+    AutoSleep::begin();
+#endif
     lastUserActivity = now;
     userHeld = true;
     lastBleActivity = lastBulk = failedTarget = 0;

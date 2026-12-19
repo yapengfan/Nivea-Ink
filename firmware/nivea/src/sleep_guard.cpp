@@ -1,0 +1,136 @@
+#if defined(NIVEA_AUTO_PM)
+#include <Arduino.h>
+#include <HWCDC.h>
+#include <esp_pm.h>
+#include <esp_sleep.h>
+#include <esp_timer.h>
+#include <epd_driver.h>
+#include "input.h"
+#include "loop_wake.h"
+#include "sleep_guard.h"
+
+#if !CONFIG_IDF_TARGET_ESP32S3 || !CONFIG_PM_ENABLE || !CONFIG_PM_PROFILING || \
+    !CONFIG_FREERTOS_USE_TICKLESS_IDLE || !CONFIG_BT_CTRL_MODEM_SLEEP || \
+    !CONFIG_BT_CTRL_LPCLK_SEL_MAIN_XTAL || !CONFIG_BT_CTRL_MAIN_XTAL_PU_DURING_LIGHT_SLEEP || \
+    CONFIG_BT_CTRL_SLEEP_MODE_EFF != 1 || CONFIG_PM_DFS_INIT_AUTO
+#error Build the isolated H716 PM profile with its matching IDF libraries
+#endif
+
+namespace {
+esp_pm_lock_handle_t awake = nullptr, fast = nullptr;
+bool configured = false, fastHeld = false, deep = false;
+uint32_t allowed = 0, usbBlocked = 0;
+// IDF serializes vApplicationSleep under s_switch_lock. Read only with
+// NO_LIGHT_SLEEP held after return to loopTask.
+volatile uint32_t slept = 0, rejected = 0;
+volatile uint64_t sleptUs = 0;
+
+void discardLocks() {
+    if (fast) esp_pm_lock_delete(fast);
+    if (awake) esp_pm_lock_delete(awake);
+    fast = awake = nullptr;
+}
+
+struct Platform {
+    bool idle() const { return configured && !fastHeld && !deep; }
+    bool usb() const {
+        if (!HWCDC::isPlugged()) return false;
+        ++usbBlocked;
+        return true;
+    }
+    bool supply() const { return epd_supply_enabled(); }
+    bool arm() const { return Input::armLightWake(); }
+    void disarm() const { Input::disarmLightWake(); }
+    bool allow() const {
+        if (esp_pm_lock_release(awake) != ESP_OK) return false;
+        ++allowed;
+        return true;
+    }
+    void prevent() const {
+        // Broken lock invariants must not allow display or I2C work to run.
+        ESP_ERROR_CHECK(esp_pm_lock_acquire(awake));
+    }
+    void block(uint32_t ms) const { LoopWake::wait(ms); }
+};
+}
+
+// Instrument the SDK call, never request sleep directly. IDF owns its
+// deadline, tick compensation, cross-core exclusion and wake scheduling.
+extern "C" esp_err_t __real_esp_light_sleep_start(void);
+extern "C" esp_err_t IRAM_ATTR __wrap_esp_light_sleep_start(void) {
+    const int64_t start = esp_timer_get_time();
+    const auto status = __real_esp_light_sleep_start();
+    if (status == ESP_OK) {
+        sleptUs += esp_timer_get_time() - start;
+        ++slept;
+    } else {
+        ++rejected;
+    }
+    return status;
+}
+
+void AutoSleep::begin() {
+    // PM_DFS_INIT_AUTO stays off, keeping both cores at their startup
+    // frequency until all prerequisites have succeeded.
+    if (esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "nivea_io", &awake) != ESP_OK ||
+        esp_pm_lock_create(ESP_PM_CPU_FREQ_MAX, 0, "nivea_epd", &fast) != ESP_OK ||
+        esp_pm_lock_acquire(awake) != ESP_OK) {
+        discardLocks();
+        Serial.println("[PM] lock setup failed; fixed clock");
+        return;
+    }
+    const esp_pm_config_esp32s3_t pm{240, 80, true};
+    if (esp_sleep_enable_gpio_wakeup() != ESP_OK || esp_pm_configure(&pm) != ESP_OK) {
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+        esp_pm_lock_release(awake);
+        discardLocks();
+        Serial.println("[PM] wake/PM setup failed; fixed clock");
+        return;
+    }
+    configured = true;
+    Serial.println("[PM] automatic 80..240 MHz, idle waits only, USB SOF inhibits sleep");
+}
+
+bool AutoSleep::requestFast(bool high) {
+    // With DFS the RTOS may already hold MAX on either core. The application
+    // still needs its own non-recursive lease across the whole EPD operation.
+    if (!configured) return !high || getCpuFrequencyMhz() == 240;
+    if (high != fastHeld) {
+        if ((high ? esp_pm_lock_acquire(fast) : esp_pm_lock_release(fast)) != ESP_OK)
+            return false;
+        fastHeld = high;
+    }
+    return !high || getCpuFrequencyMhz() == 240;
+}
+
+void AutoSleep::waitForWork(uint32_t ms) {
+    Platform p;
+    wait(p, ms);
+}
+
+void AutoSleep::shutdown() {
+    deep = true; // called with the awake lock held, after Focus checkpoint
+    if (!configured) return;
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+    // IDF 4.4.7 vApplicationSleep leaves its timer trigger in s_config.
+    // Do not let that last short deadline wake manual Deep Sleep or clear EXT0.
+    if (slept || rejected) esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+}
+
+void AutoSleep::report() {
+    Serial.printf("[PM] auto=%u waits=%u usb_blocked=%u slept=%u sleep_call_us=%llu rejected=%u\n",
+                  unsigned(configured), unsigned(allowed), unsigned(usbBlocked), unsigned(slept),
+                  uint64_t(sleptUs), unsigned(rejected));
+    // IDF's mode totals are distinct from measured successful sleep calls.
+    // Send its profiler only to an attached monitor. Do no work in idle hooks.
+    if (!configured || !HWCDC::isPlugged() || !Serial) return;
+    auto write = [](void *, const char *data, _READ_WRITE_BUFSIZE_TYPE len) -> int {
+        return int(Serial.write(reinterpret_cast<const uint8_t *>(data), len));
+    };
+    FILE *port = funopen(nullptr, nullptr, write, nullptr, nullptr);
+    if (port) {
+        esp_pm_dump_locks(port);
+        fclose(port);
+    }
+}
+#endif
