@@ -51,6 +51,15 @@ typedef struct
 
 static epd_config_register_t config_reg;
 
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && defined(LILYGO_T5_EPD47_S3)
+// Screen-4.7-S3-V2.4 schematic: U3 QP5 drives PWR_EN. R6/R7/R21 are
+// NC, so the legacy SMPS and +/- bits cannot disconnect the switched
+// 3V3 rail (LT1945 and LED7). VDD3V3 powers the MCU, touch and RTC.
+#define H716_SWITCHED_RAIL 1
+static bool supply_initialized;
+void epd_poweroff_all(void);
+#endif
+
 // The H716 routes U3.QP5 (legacy scan-direction bit) to PWR_EN.
 // Record changes outside the row/phase hot path. Only the synchronous
 // presenter changes or samples the supply, never the EPD workers.
@@ -137,8 +146,12 @@ void IRAM_ATTR busy_delay(uint32_t cycles)
 }
 
 
-void epd_base_init(uint32_t epd_row_width)
+void epd_supply_init(void)
 {
+#if defined(H716_SWITCHED_RAIL)
+    // Even an inhibited boot after a stuck worker must start with QP5 low.
+    memset(&config_reg, 0, sizeof(config_reg));
+#else
     config_reg.ep_latch_enable = false;
     config_reg.power_disable = true;
     config_reg.pos_power_enable = false;
@@ -147,7 +160,7 @@ void epd_base_init(uint32_t epd_row_width)
     config_reg.ep_scan_direction = true;
     config_reg.ep_mode = false;
     config_reg.ep_output_enable = false;
-
+#endif
     /* Power Control Output/Off */
     gpio_set_direction(CFG_DATA, GPIO_MODE_OUTPUT);
     gpio_set_direction(CFG_CLK, GPIO_MODE_OUTPUT);
@@ -156,6 +169,17 @@ void epd_base_init(uint32_t epd_row_width)
 
     push_cfg(&config_reg);
     supply_command(config_reg.ep_scan_direction);
+#if defined(H716_SWITCHED_RAIL)
+    supply_initialized = true;
+#endif
+}
+
+void epd_base_init(uint32_t epd_row_width)
+{
+#if defined(H716_SWITCHED_RAIL)
+    if (!supply_initialized || supply_enabled)
+#endif
+        epd_supply_init();
 
     // Setup I2S
     i2s_bus_config i2s_config;
@@ -175,6 +199,24 @@ void epd_base_init(uint32_t epd_row_width)
     i2s_bus_init(&i2s_config);
 
     rmt_pulse_init(CKV);
+}
+
+bool epd_supply_for_battery(void)
+{
+#if defined(H716_SWITCHED_RAIL)
+    // Match the vendor's POWER_EN requirement without enabling output,
+    // clocks or waveforms. The ADC caller waits for settling and releases
+    // the rail on every exit. Never take ownership of an active refresh.
+    if (!supply_initialized || supply_enabled)
+        return false;
+    config_reg.power_disable = true;
+    config_reg.ep_scan_direction = true;
+    push_cfg(&config_reg);
+    supply_command(true);
+    return true;
+#else
+    return false;
+#endif
 }
 
 void epd_poweron()
@@ -208,6 +250,11 @@ void epd_poweroff()
 
     config_reg.ep_stv = false;
     push_cfg(&config_reg);
+#if defined(H716_SWITCHED_RAIL)
+    // Finish the original staged shutdown before dropping QP5. As in
+    // LilyGo's demo the next epd_poweron() restarts from all zeroes.
+    epd_poweroff_all();
+#endif
 }
 
 void epd_poweroff_all()

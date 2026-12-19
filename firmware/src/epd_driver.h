@@ -111,10 +111,16 @@ void epd_clear();
 
 void epd_poweroff_all();
 
+/** Initialize shift-register outputs even if frame allocation fails. */
+void epd_supply_init(void);
+
 /** H716 QP5 command state and accumulated ON time. Presenter task only.
  *  Includes an ongoing interval. This cannot measure current or rail voltage. */
 bool epd_supply_enabled(void);
 uint64_t epd_supply_on_us(void);
+/** Acquire the idle H716 rail for an ADC sample. On success always release
+ *  with epd_poweroff_all() before returning to the presentation loop. */
+bool epd_supply_for_battery(void);
 
 /**
  * @brief Clear an area by flashing it.

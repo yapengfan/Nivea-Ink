@@ -33,6 +33,11 @@ HeapSnapshot logHeap(const char *stage)
 
 bool Display::begin()
 {
+#if defined(ARDUINO_ARCH_ESP32) && defined(LILYGO_T5_EPD47_S3)
+    // A software reset may leave the external latch powered. Establish a
+    // safe idle state before either framebuffer failure can return.
+    epd_supply_init();
+#endif
     logHeap("begin");
     if (!psramFound()) {
         Serial.println("[DISPLAY] Framebuffer not allocated: PSRAM unavailable after Arduino startup");
