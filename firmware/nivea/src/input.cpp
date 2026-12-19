@@ -15,6 +15,10 @@
 #include <Wire.h>
 #include <utilities.h>
 #include <atomic>
+#if defined(NIVEA_AUTO_PM)
+#include <driver/gpio.h>
+#include <hal/gpio_ll.h>
+#endif
 
 namespace {
 constexpr uint32_t PollIntervalMs = 50;
@@ -47,6 +51,13 @@ struct TouchPort {
 };
 uint8_t touchAddress = 0;
 
+#if defined(NIVEA_AUTO_PM)
+// gpio_wakeup_enable() replaces int_type. Restore an edge immediately on
+// the first ISR to avoid a level interrupt storm until loopTask resumes.
+constexpr auto keyPin = gpio_num_t(BUTTON_1), touchPin = gpio_num_t(TOUCH_INT);
+volatile bool wakeArmed = false;
+gpio_int_type_t touchEdge = GPIO_INTR_NEGEDGE;
+#endif
 PowerButton button;
 ButtonEdges edges;
 portMUX_TYPE edgeMux = portMUX_INITIALIZER_UNLOCKED;
@@ -67,6 +78,9 @@ void IRAM_ATTR wakeFromISR(TaskHandle_t target) {
 }
 
 void IRAM_ATTR buttonEdge() {
+#if defined(NIVEA_AUTO_PM)
+    if (wakeArmed) gpio_ll_set_intr_type(&GPIO, keyPin, GPIO_INTR_ANYEDGE);
+#endif
     portENTER_CRITICAL_ISR(&edgeMux);
     const bool down = digitalRead(BUTTON_1) == LOW;
     const auto now = millis();
@@ -115,6 +129,9 @@ RTC_NOINIT_ATTR uint32_t inhibitCapture;
 bool samplerDisabled = false;
 
 void IRAM_ATTR touchInterrupt() {
+#if defined(NIVEA_AUTO_PM)
+    if (wakeArmed) gpio_ll_set_intr_type(&GPIO, touchPin, touchEdge);
+#endif
     touchPending.store(true, std::memory_order_relaxed);
     auto target = receiver.load(std::memory_order_acquire);
     wakeFromISR(target ? target : LoopWake::owner);
@@ -172,6 +189,9 @@ bool Input::begin(TwoWire &wire, bool busReady, int width, int height)
     touch.setSwapXY(true);
     touch.setMirrorXY(false, true);
     const uint8_t irqMode = touch.getInterruptMode();
+#if defined(NIVEA_AUTO_PM)
+    touchEdge = irqMode == 0 || irqMode == 3 ? GPIO_INTR_POSEDGE : GPIO_INTR_NEGEDGE;
+#endif
     pinMode(TOUCH_INT, INPUT_PULLUP);
     attachInterrupt(digitalPinToInterrupt(TOUCH_INT), touchInterrupt,
                     irqMode == 0 || irqMode == 3 ? RISING : FALLING);
@@ -264,6 +284,14 @@ void Input::endCapture(GestureReader &reader, bool sameView, bool safeTap) {
 
 uint32_t Input::nextWaitMs(uint32_t now) {
     if (captured.pending() || keyPending() || touchPending.load()) return 0;
+#if defined(NIVEA_AUTO_PM)
+    // Edge interrupt while awake, level wake in sleep. Only a healthy
+    // idle line can borrow the mandatory <=1 s RTC visit for the backup
+    // read. Pending IRQs, contact tracking and buttons keep their deadlines.
+    if (touchReady && !wasTouched && pollIntervalMs > PollIntervalMs &&
+        digitalRead(TOUCH_INT) != int(touchEdge == GPIO_INTR_POSEDGE))
+        return button.nextWaitMs(now);
+#endif
     const uint32_t fallback = touchReady
         ? Deadline::after(now, previousPoll, wasTouched ? PollIntervalMs : pollIntervalMs)
         : UINT32_MAX;
@@ -284,6 +312,40 @@ void Input::prepareDeepSleep()
     touchPending = false;
     touchReady = false;
     TouchPort port{Services::bus()};
-    if (!TouchPower::sleep(port, touchAddress))
-        Serial.println("[INPUT] GT911 sleep command not acknowledged");
+    bool retried;
+    const bool ack = TouchPower::sleep(port, touchAddress, &retried);
+    Serial.printf("[INPUT] GT911 sleep ack=%u retry=%u\n", unsigned(ack), unsigned(retried));
 }
+
+#if defined(NIVEA_AUTO_PM)
+void Input::disarmLightWake() {
+    gpio_wakeup_disable(keyPin);
+    gpio_wakeup_disable(touchPin);
+    gpio_set_intr_type(keyPin, GPIO_INTR_ANYEDGE);
+    gpio_set_intr_type(touchPin, touchEdge);
+    wakeArmed = false;
+    // A level wake can precede the edge ISR during the handoff.
+    if (digitalRead(TOUCH_INT) == int(touchEdge == GPIO_INTR_POSEDGE))
+        touchPending.store(true);
+}
+
+bool Input::armLightWake() {
+    if (!touchReady || wasTouched || receiver.load() ||
+        button.nextWaitMs(millis()) != UINT32_MAX || keyPending() || touchPending.load())
+        return false;
+    const bool high = touchEdge == GPIO_INTR_POSEDGE;
+    // Only arm from the inactive levels. GPIO47 is digital-only and must
+    // use the normal light-sleep GPIO path, not the deep-sleep EXT0 API.
+    if (digitalRead(BUTTON_1) == LOW || digitalRead(TOUCH_INT) == int(high))
+        return false;
+    wakeArmed = true;
+    if (gpio_wakeup_enable(keyPin, GPIO_INTR_LOW_LEVEL) != ESP_OK ||
+        gpio_wakeup_enable(touchPin, high ? GPIO_INTR_HIGH_LEVEL : GPIO_INTR_LOW_LEVEL) != ESP_OK ||
+        keyPending() || touchPending.load() || digitalRead(BUTTON_1) == LOW ||
+        digitalRead(TOUCH_INT) == int(high)) {
+        disarmLightWake();
+        return false;
+    }
+    return true;
+}
+#endif

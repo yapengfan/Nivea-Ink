@@ -18,6 +18,8 @@
 #include "ble_server.h"
 #include "loop_wake.h"
 #include "deadline.h"
+#include "power_stats.h"
+#include "radio_policy.h"
 
 namespace {
 BleServer::Delivery g_delivery = nullptr;
@@ -79,15 +81,17 @@ ReassemblyState g_rx;
 CompletedMessage g_completed;
 PendingAck g_pendingAck;
 // Only a hint. Ownership, ordering, CRC and admission stay inside poll().
-std::atomic<bool> g_deliveryPending{false};
+RadioPolicy::Inbox g_work;
 ConnectionEvent g_connEvent;
 std::atomic<uint16_t> g_connHandle{0xffff};
-std::atomic<uint32_t> g_lastActivityMs{0};
+std::atomic<uint32_t> g_lastActivityMs{0}, g_lastBulkMs{0};
 std::atomic<bool> g_connLowPower{false};
 std::atomic<bool> g_lowPower{false};
-bool g_advertisingLowPower = false;
-constexpr uint32_t AdvertisingRetryMs = 1000;
-uint32_t g_advertisingCheckedAt = 0;
+RadioPolicy::Advertising g_advertising;
+// NimBLE callbacks count GATT payloads. Only the presenter submits ACKs.
+std::atomic<uint32_t> g_rxChunks{0}, g_rxBytes{0};
+uint32_t g_acks = 0, g_ackBytes = 0;
+void linkState(Energy::Link state) { Energy::counts().link.change(millis(), state); }
 
 // updateConnParams() only requests a change. Sample the negotiated GAP
 // descriptor after settling, on an existing poll (never a separate wake).
@@ -95,22 +99,30 @@ void observeLink(uint32_t now, bool newLink) {
     static uint32_t checkedAt = 0;
     static uint16_t handle = 0xffff, interval = 0, latency = 0, timeout = 0;
     static bool idle = false;
+    static RadioPolicy::GapReview review;
 
     const auto current = g_connHandle.load();
     const bool requested = g_connLowPower.load();
     if (newLink || current != handle || requested != idle) {
+        review.start();
         handle = current;
         idle = requested;
         checkedAt = now;
         interval = 0;
         return;
     }
-    if (handle == 0xffff || now - checkedAt < (interval ? 30000u : 1000u))
+    if (handle == 0xffff || now - checkedAt < (interval && !review.suspect ? 30000u : 1000u))
         return;
     checkedAt = now;
     auto info = g_server->getPeerIDInfo(handle);
     if (!info.getConnInterval() || info.getConnHandle() != handle || g_connHandle.load() != handle)
         return; // Lost the connection while sampling; never report a fictitious zero.
+    if (review.check(now, idle, info.getConnInterval()) && g_connHandle.load() == handle &&
+        g_connLowPower.load() && now - g_lastActivityMs.load() >= 2500) {
+        g_server->updateConnParams(handle, 80, 160, 4, 600);
+        Serial.println("[BLE] Persistent short idle interval; one bounded GAP retry");
+        interval = 0;
+    }
     if (interval == info.getConnInterval() && latency == info.getConnLatency() &&
         timeout == info.getConnTimeout())
         return;
@@ -123,26 +135,33 @@ void observeLink(uint32_t now, bool newLink) {
 }
 
 void maintainAdvertising(uint32_t now) {
-    if (now - g_advertisingCheckedAt < AdvertisingRetryMs || BleServer::connected())
+    if (g_advertising.retry(now))
         return;
-    g_advertisingCheckedAt = now;
+    g_advertising.checkedAt = now;
+    g_advertising.healthy = false;
     auto *advertising = NimBLEDevice::getAdvertising();
     const bool lowPower = g_lowPower.load();
     const bool active = advertising->isAdvertising();
-    if (active && g_advertisingLowPower == lowPower)
+    linkState(active ? Energy::Link::Advertising : Energy::Link::Down);
+    if (active && g_advertising.standby == lowPower) {
+        g_advertising.healthy = true;
         return;
+    }
 
     if (active && !advertising->stop()) {
         Serial.println("[BLE] Advertising stop failed; retrying");
         return;
     }
-    // Interval units are 0.625 ms: 500-1000 ms in standby, 100-200 ms active.
-    advertising->setMinInterval(lowPower ? 800 : 160);
+    // Keep initial fast discovery and a 1 s upper bound in standby.
+    advertising->setMinInterval(lowPower ? 1200 : 160);
     advertising->setMaxInterval(lowPower ? 1600 : 320);
     if (BleServer::connected())
         return;
+    linkState(Energy::Link::Down);
     if (advertising->start()) {
-        g_advertisingLowPower = lowPower;
+        linkState(Energy::Link::Advertising);
+        g_advertising.standby = lowPower;
+        g_advertising.healthy = true;
         Serial.printf("[BLE] Advertising active: mode=%s\n", lowPower ? "standby" : "active");
     } else {
         Serial.println("[BLE] Advertising start failed; retrying");
@@ -162,8 +181,14 @@ void queueErrorAckLocked(uint16_t msgId, const char *reason) {
     w.EndObject();
     g_pendingAck.json = sb.GetString();
     g_pendingAck.ready = true;
-    g_deliveryPending = true;
-    LoopWake::notify();
+}
+
+// Publish before unlocking. Only the first producer wakes loopTask; the same
+// poll services link changes, rejected writes and admitted messages together.
+void publishLocked(RadioPolicy::Inbox::Kind kind) {
+    const bool wake = g_work.post(kind);
+    xSemaphoreGive(g_mutex);
+    if (wake) LoopWake::notify();
 }
 
 std::string buildOkAck(uint16_t msgId, size_t len, uint32_t crc32, uint16_t chunks,
@@ -212,6 +237,8 @@ void sendAckNotification(const std::string &payload, const uint32_t *completedAt
     }
     g_ackChar->setValue(reinterpret_cast<const uint8_t *>(payload.data()), payload.size());
     g_ackChar->notify();
+    ++g_acks;
+    g_ackBytes += payload.size();
     if (completedAt)
         Serial.printf("[BLE] ACK submitted rx_to_notify_ms=%u bytes=%u\n",
                       unsigned(millis() - *completedAt), unsigned(payload.size()));
@@ -233,7 +260,9 @@ void setJsonValue(NimBLECharacteristic *characteristic, const char *json) {
 class PocServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer *pServer, ble_gap_conn_desc *desc) override {
         g_connHandle = desc->conn_handle;
-        g_lastActivityMs = millis();
+        const auto now = millis();
+        g_lastBulkMs = now; // security and first sync always use the fast profile
+        g_lastActivityMs = now;
         g_connLowPower = false;
         g_lowPower = false;
         NimBLEDevice::setPower(ESP_PWR_LVL_P9);
@@ -256,9 +285,10 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
             g_connEvent.connHandle = desc->conn_handle;
             g_connEvent.mtu = pServer->getPeerMTU(desc->conn_handle);
             g_connEvent.peerAddr = NimBLEAddress(desc->peer_ota_addr).toString();
-            xSemaphoreGive(g_mutex);
+            publishLocked(RadioPolicy::Inbox::Link);
+        } else {
+            LoopWake::notify(); // Link state still changed outside the mailbox.
         }
-        LoopWake::notify();
     }
 
     void onDisconnect(NimBLEServer *, ble_gap_conn_desc *desc) override {
@@ -273,9 +303,10 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
             g_connEvent.connected = false;
             g_connEvent.connHandle = desc->conn_handle;
             g_connEvent.peerAddr = NimBLEAddress(desc->peer_ota_addr).toString();
-            xSemaphoreGive(g_mutex);
+            publishLocked(RadioPolicy::Inbox::Link);
+        } else {
+            LoopWake::notify(); // Link state still changed outside the mailbox.
         }
-        LoopWake::notify();
     }
 
     void onMTUChange(uint16_t MTU, ble_gap_conn_desc *desc) override {
@@ -296,19 +327,22 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
             Serial.printf("[BLE] Dropping unencrypted peer: handle=%u\n", desc->conn_handle);
             if (g_mutex && xSemaphoreTake(g_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
                 g_connEvent.dropHandle = desc->conn_handle;
-                xSemaphoreGive(g_mutex);
+                publishLocked(RadioPolicy::Inbox::Link);
+            } else {
+                LoopWake::notify();
             }
         }
-        LoopWake::notify();
     }
 };
 
 class RxCallbacks : public NimBLECharacteristicCallbacks {
     void onWrite(NimBLECharacteristic *pCharacteristic) override {
-        g_lastActivityMs = millis();
+        const auto received = millis();
         const auto raw = pCharacteristic->getValue();
         const auto *bytes = raw.data();
         const size_t len = raw.size();
+        g_rxChunks.fetch_add(1, std::memory_order_relaxed);
+        g_rxBytes.fetch_add(len, std::memory_order_relaxed);
 
         BlePoc::ChunkHeader hdr{};
         if (!BlePoc::decodeHeader(bytes, len, hdr)) {
@@ -316,11 +350,16 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
             if (xSemaphoreTake(g_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
                 g_rx.reset();
                 queueErrorAckLocked(0, "bad_header");
-                xSemaphoreGive(g_mutex);
+                publishLocked(RadioPolicy::Inbox::Delivery);
             }
             return;
         }
 
+        // Re-enter fast GAP for a multi-fragment transfer or clustered writes.
+        // Do not renegotiate a quiet Windows link for a lone status sample.
+        if (RadioPolicy::bulk(hdr.chunkTotal, received, g_lastActivityMs.load()))
+            g_lastBulkMs = received;
+        g_lastActivityMs = received;
         const uint8_t *chunkPayload = bytes + BlePoc::kHeaderBytes;
         const size_t chunkLen = len - BlePoc::kHeaderBytes;
 
@@ -341,7 +380,7 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
             if (!g_rx.buffer) {
                 g_rx.reset();
                 queueErrorAckLocked(hdr.msgId, "receiver_busy_or_invalid");
-                xSemaphoreGive(g_mutex);
+                publishLocked(RadioPolicy::Inbox::Delivery);
                 return;
             }
         }
@@ -352,7 +391,7 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
                           hdr.chunkIdx, hdr.chunkTotal);
             g_rx.reset();
             queueErrorAckLocked(hdr.msgId, "meta_mismatch");
-            xSemaphoreGive(g_mutex);
+            publishLocked(RadioPolicy::Inbox::Delivery);
             return;
         }
 
@@ -361,7 +400,7 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
                           hdr.chunkIdx);
             g_rx.reset();
             queueErrorAckLocked(hdr.msgId, "seq_error");
-            xSemaphoreGive(g_mutex);
+            publishLocked(RadioPolicy::Inbox::Delivery);
             return;
         }
 
@@ -371,7 +410,7 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
                           static_cast<unsigned>(chunkLen), static_cast<unsigned>(g_rx.totalLen));
             g_rx.reset();
             queueErrorAckLocked(hdr.msgId, "len_overflow");
-            xSemaphoreGive(g_mutex);
+            publishLocked(RadioPolicy::Inbox::Delivery);
             return;
         }
 
@@ -398,14 +437,17 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
                 g_completed.payload.swap(g_rx.buffer);
                 g_completed.completedAt = millis();
                 g_completed.ready = true;
-                g_deliveryPending = true;
                 g_rx.reset();
             }
         }
 
-        const bool wake = hdr.chunkIdx == 0 || g_completed.ready;
-        xSemaphoreGive(g_mutex);
-        if (wake) LoopWake::notify();
+        if (g_completed.ready || g_pendingAck.ready) {
+            publishLocked(RadioPolicy::Inbox::Delivery);
+        } else {
+            xSemaphoreGive(g_mutex);
+            // First fragment needs a fast GAP lease even without a delivery.
+            if (hdr.chunkIdx == 0) LoopWake::notify();
+        }
     }
 };
 
@@ -460,7 +502,7 @@ void BleServer::begin(Delivery delivery) {
     NimBLEDevice::setPower(ESP_PWR_LVL_P9);
     g_lowPower = false;
     g_connLowPower = false;
-    g_advertisingLowPower = false;
+    g_advertising = {};
 
     // LE Secure Connections with bonding and Just Works confirmation. The H716
     // has no keyboard, so MITM (passkey / numeric comparison) cannot be used
@@ -501,7 +543,7 @@ void BleServer::begin(Delivery delivery) {
     advertising->addServiceUUID(BlePoc::kServiceUuid);
     advertising->setScanResponse(true);
     const uint32_t now = millis();
-    g_advertisingCheckedAt = now - AdvertisingRetryMs;
+    g_advertising.checkedAt = now - RadioPolicy::Advertising::RetryMs;
     maintainAdvertising(now);
 
     Serial.printf("[BLE] Service configured. Name=%s Address=%s Service=%s bonds=%d\n",
@@ -511,27 +553,39 @@ void BleServer::begin(Delivery delivery) {
 
 uint32_t BleServer::nextWaitMs(uint32_t now) {
     return ready() && !connected()
-        ? Deadline::after(now, g_advertisingCheckedAt, AdvertisingRetryMs) : UINT32_MAX;
+        ? g_advertising.wait(now, g_lowPower.load()) : UINT32_MAX;
 }
 
 void BleServer::pollBeforeWave() {
     // A final chunk may have arrived while drawing/planning. One extra
     // opportunity to ACK *admitted* data, never a drain loop or early ACK.
-    if (g_deliveryPending.load()) poll();
+    if (g_work.delivery()) poll();
 }
 
 void BleServer::poll() {
     if (!g_mutex || !ready()) return;
-    maintainAdvertising(millis());
+    const auto now = millis();
+    const bool wasConnected = Energy::counts().link.state == Energy::Link::Connected;
+    if (connected()) {
+        if (!wasConnected) linkState(Energy::Link::Connected);
+        g_advertising.healthy = false;
+    } else {
+        if (wasConnected) linkState(Energy::Link::Down);
+        maintainAdvertising(now);
+    }
+    if (!g_work.any()) {
+        observeLink(now, false);
+        return;
+    }
     ConnectionEvent connEvt{};
     PendingAck errAck{};
     CompletedMessage completed{};
     int dropHandle = -1;
 
     if (xSemaphoreTake(g_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
-        g_deliveryPending = false;
+        g_work.taken();
         if (g_connEvent.changed) {
-            connEvt = g_connEvent;
+            connEvt = std::move(g_connEvent);
             g_connEvent.changed = false;
         }
         if (g_connEvent.dropHandle >= 0) {
@@ -592,6 +646,14 @@ void BleServer::setRequest(int first, int day, int offset) {
     setJsonValue(g_requestChar, out);
 }
 
+void BleServer::reportTraffic() {
+    auto &radio = Energy::counts().link;
+    linkState(radio.state);
+    Serial.printf("[ENERGY] adv_ms=%llu link_ms=%llu adv_starts=%u links=%u rx_chunks=%u rx_B=%u ack=%u ack_B=%u\n",
+                  radio.advertising, radio.connected, unsigned(radio.starts), unsigned(radio.connects),
+                  unsigned(g_rxChunks.load()), unsigned(g_rxBytes.load()), unsigned(g_acks), unsigned(g_ackBytes));
+}
+
 void BleServer::stopForSleep() {
     if (!g_server) return;
     NimBLEDevice::getAdvertising()->stop();
@@ -603,6 +665,7 @@ bool BleServer::connected() { return g_server && g_server->getConnectedCount() >
 bool BleServer::ready() { return g_server && g_rxChar && g_ackChar && g_requestChar; }
 
 uint32_t BleServer::lastActivityMs() { return g_lastActivityMs; }
+uint32_t BleServer::lastBulkMs() { return g_lastBulkMs; }
 
 void BleServer::setLowPower(bool lowPower) {
     if (!g_server)

@@ -13,15 +13,15 @@ inline void begin() { owner = xTaskGetCurrentTaskHandle(); }
 inline void notify() {
     if (owner) xTaskNotifyGive(owner);
 }
-inline void wait(uint32_t ms) {
+inline bool wait(uint32_t ms) {
     // Drain coalesced edges in the same pass. Yield one tick if work
     // remains due, avoiding a hot spin during long input bursts.
     if (!ms) {
         vTaskDelay(1);
-        return;
+        return false;
     }
     const TickType_t ticks = pdMS_TO_TICKS(ms);
-    ulTaskNotifyTake(pdTRUE, ticks ? ticks : 1);
+    return ulTaskNotifyTake(pdTRUE, ticks ? ticks : 1) != 0;
 }
 } // namespace LoopWake
 #else

@@ -1,3 +1,19 @@
+# Bridge 0.1.14 · POWER-OPT-ADVANCED-01 candidate
+
+- Skip only the duplicate Calendar companion for an acknowledged, identical live computer packet with a newer timestamp, no errors and no next event. Still send calendar.today with every new timestamp. Always resend after link changes, delivery failures and next-event or state transitions.
+- Upgrade only ble_publisher.py over POWER-OPT-FINAL. Use the included updater to restore POWER-OPT-FINAL.
+
+# Bridge 0.1.14 · POWER-OPT-FINAL candidate
+
+- Defer only a newer sample time for an already acknowledged, unchanged local UTC Usage observation. Renew on samples 240 s apart, or at age 300 s issue the latest real sample on the next publisher round. Retain instant changed-value delivery, reconnection replay and failure retries.
+- Upgrade only ble_publisher.py over POWER-OPT-05. Use this package's updater for rollback to POWER-OPT-05, then the original POWER-OPT-05 updater for rollback to V0.45.
+
+# Bridge 0.1.14 · POWER-OPT-05 candidate
+
+- Coalesce timestamp-only samples on same-minute single-source live music and visible Calendar queries. Preserve all timeline, playback, health and selection changes, first transmission and generation replay.
+- Limit calendar snapshot errors to Calendar. Remote ACKs, deadlines, security, V1 payloads and collector cadence are unchanged.
+- The updater now targets e3b1ac8. Only ble_publisher.py is replaced, with its own verified pre-update backup. See README-UPDATE.md and verify file hashes.
+
 # Bridge 0.1.14 · PERF-11–13 candidate
 
 - PERF-12 reuses bounded, per-file session summaries and short-lived App Server reads within a single collection. Fresh identity checks, UTC aggregation and WHAM confirmation still apply.

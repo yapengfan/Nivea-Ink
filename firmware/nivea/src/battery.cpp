@@ -3,7 +3,7 @@
 #include <driver/adc.h>
 #include <esp_adc_cal.h>
 #include <soc/adc_channel.h>
-#include <utilities.h>
+#include <epd_driver.h>
 
 Battery::Reading Battery::sample() {
     static_assert(BATT_PIN == ADC2_CHANNEL_3_GPIO_NUM, "H716 BAT_ADC pin");
@@ -15,6 +15,10 @@ Battery::Reading Battery::sample() {
         esp_adc_cal_characterize(ADC_UNIT_2, attenuation, ADC_WIDTH_BIT_12, 0, &cal)
             != ESP_ADC_CAL_VAL_EFUSE_TP_FIT)
         return {};
+    if (!epd_supply_for_battery()) return {};
+    struct ReleaseRail {
+        ~ReleaseRail() { epd_poweroff_all(); }
+    } releaseRail;
     // Allow the divider to settle and discard the first conversion.
     delay(10);
     int samples[11], raw;

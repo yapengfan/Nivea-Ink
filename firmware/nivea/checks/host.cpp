@@ -50,6 +50,7 @@ void flushPageChanges(ProductData &ui, uint32_t now) {
             ui.changed(Page(i), RefreshSource::SyncBatch);
 }
 bool resetOnlyPending() { return background.resetOnly(); }
+uint32_t visibleBatchWaitMs(uint32_t now, Page page) { return background.visibleWaitMs(now, page); }
 bool pendingPageChanges(Page page) { return background.pending(page); }
 void pagePresented(Page page) { background.presented(page); }
 }
@@ -70,7 +71,7 @@ void LoopWake::wait(uint32_t ms) {
     ++ticks; // Test fixtures advance the fake clock and inject events explicitly.
 }
 uint32_t Input::nextWaitMs(uint32_t) { return pending ? 0u : UINT32_MAX; }
-uint32_t BridgeClient::nextWaitMs(uint32_t now) { return background.nextWaitMs(now); }
+uint32_t BridgeClient::nextWaitMs(uint32_t now, Page visible) { return background.visibleWaitMs(now, visible); }
 bool psramFound() { return hasPsram; }
 void *ps_malloc(size_t n) {
     assert(n == Canvas::FrameBytes || n == Canvas::FrameBytes + LocalRefresh::ScratchBytes);
@@ -442,14 +443,23 @@ void deadlineTests() {
     assert(key.update(true, start + 2040) == PowerButton::Shutdown);
     assert(key.nextWaitMs(start + 2040) == UINT32_MAX);
     assert(Battery::nextWaitMs(start + 60000, start, start + 59400) == 900);
+    assert(Battery::alignWait(0, 220) == 0 && Battery::alignWait(900, 650) == 900);
+    assert(Battery::alignWait(650, 900) == 900 && Battery::alignWait(650, 901) == 650);
     RefreshGate gate;
     gate.presented(start);
     assert(gate.nextWaitMs(start + 329) == 1 && gate.allows(start + 330));
     Sync::PageChanges batch;
     for (unsigned i = 0; i <= 4800; i += 800) batch.touch(Page::News, start + i);
+    assert(batch.visibleWaitMs(start + 4800, Page::Overview) == UINT32_MAX);
+    assert(batch.visibleWaitMs(start + 4800, Page::News) == 200);
     assert(batch.nextWaitMs(start + 4800) == 200 && !batch.release(start + 4999));
     assert(batch.release(start + 5000) && batch.nextWaitMs(start + 5000) == UINT32_MAX);
     assert(batch.pending(Page::News)); // Ready offscreen, no busy loop.
+    batch.presented(Page::News);
+    batch.touch(Page::Music, 100);
+    assert(batch.visibleWaitMs(300, Page::Music) == 650);
+    batch.presented(Page::Music);
+    assert(!batch.release(950) && !batch.pending(Page::Music));
     std::puts("PASS deadlines: rollover, debounce/hold, ADC settle, gate, 5s cap, offscreen");
 }
 
@@ -520,8 +530,8 @@ void pages(const char *folder) {
         n.open(Page(i));
         drawPage(c, n, d);
         auto original = mem;
-        for (auto reading : {Battery::estimate(4200), Battery::estimate(3700),
-                             Battery::estimate(3450), Battery::Reading{}}) {
+        for (auto reading : {Battery::estimate(4200), Battery::estimate(4050), Battery::estimate(3700),
+                             Battery::estimate(3450), Battery::estimate(3200), Battery::Reading{}}) {
             auto before = mem;
             d.battery = reading;
             std::fill(mem.begin(), mem.end(), 255);
@@ -533,6 +543,12 @@ void pages(const char *folder) {
             LocalRefresh::Plan plan;
             LocalRefresh::compare(plan, before.data(), mem.data(), true, LocalRefresh::MaxPartialPixels);
             assert(plan.mode == LocalRefresh::Mode::Partial);
+            LocalRefresh::Plan bounded;
+            LocalRefresh::compare(bounded, before.data(), mem.data(), true,
+                                  LocalRefresh::MaxPartialPixels, BatteryHeaderBox);
+            assert(plan.mode == bounded.mode && plan.area == bounded.area && plan.count == bounded.count);
+            if (folder && reading.percent == 88 && !i)
+                saveFrame(std::string(folder) + "/battery-normal.pgm", mem.data());
             assert(std::equal(mem.begin() + 54 * 480, mem.end(), original.begin() + 54 * 480));
             if (folder && reading.percent == 20 && !i)
                 saveFrame(std::string(folder) + "/battery-low.pgm", mem.data());

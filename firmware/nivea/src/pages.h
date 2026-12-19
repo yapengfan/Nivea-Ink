@@ -138,6 +138,7 @@ struct ProductData {
 };
 constexpr Box ResetBox{662, 413, 266, 73};
 constexpr Box ClockBox{32, 157, 268, 69};
+constexpr Box BatteryHeaderBox{720, 16, 128, 24};
 void drawResetUpdate(Canvas &, const ProductData &);
 void drawClockUpdate(Canvas &, const ProductData &);
 void drawBatteryUpdate(Canvas &, const Navigation &, const ProductData &);

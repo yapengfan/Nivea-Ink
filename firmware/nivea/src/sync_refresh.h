@@ -27,7 +27,13 @@ class PageChanges {
         latest = now;
         waiting |= flag;
     }
-    void touch(Slot s, uint32_t now) {
+    void touch(Slot s, uint32_t now, bool musicHeartbeat = false) {
+        if (musicHeartbeat && (s == ComputerMusic || s == PhoneMusic)) {
+            // Only Music shows the timestamp. Quality and source changes use
+            // the normal fan-out, as do changes to the playback payload.
+            touch(Page::Music, now);
+            return;
+        }
         if (s <= PhoneMusic)
             touch(Page::Overview, now);
         if (s == Feed)
@@ -52,6 +58,11 @@ class PageChanges {
     uint32_t nextWaitMs(uint32_t now) const {
         return waiting ? Deadline::sooner(Deadline::after(now, latest, QuietMs),
                                            Deadline::after(now, first, MaxWaitMs)) : UINT32_MAX;
+    }
+    // Hidden revisions remain pending. Navigation presents the latest model
+    // immediately and release() still runs on every regular loop iteration.
+    uint32_t visibleWaitMs(uint32_t now, Page visible) const {
+        return waiting & bit(visible) ? nextWaitMs(now) : UINT32_MAX;
     }
     uint32_t release(uint32_t now) {
         if (nextWaitMs(now) != 0)

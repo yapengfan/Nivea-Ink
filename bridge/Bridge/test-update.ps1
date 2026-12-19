@@ -34,11 +34,16 @@ try {
             Set-Content -LiteralPath (Join-Path $root $f) -Encoding ascii -Value @("VERSION='0.1.14'", "# $root")
         }
     }
+    foreach ($f in @($anchors.Keys)) {
+        foreach ($root in $pkg, $old) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination (Join-Path $root $f)
+        }
+    }
     $original = Hashes $old
     foreach ($f in @($base.Keys)) { $base[$f] = @($original[$f]) }
     Set-Content -LiteralPath (Join-Path $old 'settings.json') -Value 'unchanged' -Encoding ascii
-    $manifest = foreach ($f in (@($base.Keys) + @('Update-Bridge.cmd','Update-Bridge.ps1'))) {
-        if (!$base.ContainsKey($f)) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination $pkg }
+    $manifest = foreach ($f in (@($base.Keys) + @($anchors.Keys) + @('Update-Bridge.cmd','Update-Bridge.ps1'))) {
+        if (!$base.ContainsKey($f) -and !$anchors.ContainsKey($f)) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination $pkg }
         (Get-CodeHash $pkg $f) + '  ' + $f
     }
     $manifest | Set-Content -LiteralPath (Join-Path $pkg 'SHA256SUMS.txt') -Encoding ascii
@@ -111,12 +116,15 @@ try {
     Write-Output 'PASS simulated startup failure with verified automatic restoration'
 
     # Interrupted after replacing the first file with the task still disabled.
-    [IO.File]::Copy((Join-Path $pkg 'bridge.py'), (Join-Path $old 'bridge.py'), $true)
+    [IO.File]::Copy((Join-Path $pkg 'ble_publisher.py'), (Join-Path $old 'ble_publisher.py'), $true)
     $app.Task.Enabled = $false
     $Rollback = $true
     Invoke-Update $app $pkg $candidate
     Check-Files $original
     Assert-Test ($starts -eq 5 -and $app.Task.Enabled) 'repair interrupted update'
+    Add-Content -LiteralPath (Join-Path $old 'ble_publisher.py') -Value 'local change'
+    Expect-Rejection { Invoke-Update $app $pkg $candidate } 'Unsupported revision'
+    Copy-Item -LiteralPath (Join-Path $app.Backup 'ble_publisher.py') -Destination (Join-Path $old 'ble_publisher.py') -Force
     Add-Content -LiteralPath (Join-Path $old 'bridge.py') -Value 'local change'
     Expect-Rejection { Invoke-Update $app $pkg $candidate } 'Unsupported revision'
     Assert-Test ($starts -eq 5 -and $app.Task.Enabled) 'unknown files untouched'

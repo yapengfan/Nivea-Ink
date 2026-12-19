@@ -26,6 +26,10 @@ bool poll(InputEvent &event);
 uint32_t nextWaitMs(uint32_t now);
 void setLowPower(bool enabled);
 void prepareDeepSleep();
+#if defined(NIVEA_AUTO_PM)
+bool armLightWake();
+void disarmLightWake();
+#endif
 bool beginCapture(const GestureReader &reader);
 void endCapture(GestureReader &reader, bool sameView, bool safeTap);
 }
