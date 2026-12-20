@@ -6,7 +6,7 @@
 
 部署见 [升级说明](README.md)。启动器继续校验可信 WLAN，保留现有 runtimeDirectory 与配对。GitHub Token 独立于 Bridge 配对密钥，Codex 子进程的环境也会剔除它。
 
-GitHub HTTPS 由 Python urllib 发起，Windows 使用 truststore 0.10.5 和本机系统信任。连接或读取超时等待 0.5 秒后重试一次，每次仍使用 5 秒 socket 超时。证书错误、普通传输错误和 HTTP 错误直接沿用现有分类。遇到限流按 `Retry-After` 或速率重置时间调度下一轮，详情请求立即停止。
+GitHub HTTPS 由 Python urllib 发起，Windows 使用 truststore 0.10.5 和本机系统信任。连接或读取超时等待 0.5 秒后重试一次，每次仍使用 5 秒 socket 超时。Bridge 启动后，如果首次仓库列表采集遇到传输错误、超时或未要求等待的 HTTP 408、500、502、503、504，每轮失败后依次等待 15、30、60、120、300 秒，最多补采五次。成功获取列表（含空列表或部分详情缺失）、用完补采次数或出现其他错误后，恢复配置的常规周期，默认 15 分钟。证书、认证及响应格式错误不触发短间隔补采。遇到限流按 `Retry-After` 或速率重置时间调度下一轮，详情请求立即停止。
 
 仓库列表成功时以 `ready` 发布。提交和 Release 请求分别降级，失败字段为 `null` 且 `partial: true`。真实空仓库列表的 `owned` 为 0。仓库列表遇到临时故障时，保留同一作用域的整个最近成功包与原 `updatedAt`。Snapshot 按时间标为 `cached` 或 `stale`，原因在 `errors` 中。认证失败或作用域变化会清除先前数据。缓存仅存在于当前 Bridge 进程内。
 

@@ -1,3 +1,7 @@
+# Unreleased
+
+- Retry transient GitHub inventory failures during startup after 15, 30, 60, 120 and 300 seconds. Resume the configured interval (default 15 minutes) after recovery. Preserve rate limits and cached data.
+
 # Bridge 0.1.14 · POWER-OPT-ADVANCED-01 candidate
 
 - Skip only the duplicate Calendar companion for an acknowledged, identical live computer packet with a newer timestamp, no errors and no next event. Still send calendar.today with every new timestamp. Always resend after link changes, delivery failures and next-event or state transitions.

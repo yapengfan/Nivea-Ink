@@ -19,18 +19,20 @@ MAX_REPOS = 8
 DETAIL_REPOS = 4
 MAX_WIRE = 16384
 TIMEOUT_RETRY_DELAY = 0.5
+STARTUP_RETRY_DELAYS = (15, 30, 60, 120, 300)
 LOGIN = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})')
 NAME = re.compile(r'[A-Za-z0-9_.-]{1,100}')
 
 
 class SourceError(Exception):
-    def __init__(self, state, retry=0, detail=None):
+    def __init__(self, state, retry=0, detail=None, *, transient=False):
         self.state, self.retry, self.detail = state, retry, detail or state
+        self.transient = transient
 
 
 class RequestTimeout(SourceError):
     def __init__(self):
-        super().__init__('unavailable', detail='GitHub request timed out')
+        super().__init__('unavailable', detail='GitHub request timed out', transient=True)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -163,8 +165,9 @@ class GitHub:
                     except ValueError:
                         retry = 0
                     raise SourceError('rate_limited', max(900, min(86400, retry))) from None
+                transient = err.code in (408, 500, 502, 503, 504) and not err.headers.get('Retry-After')
                 raise SourceError('auth_failed' if err.code in (401, 403) else 'unavailable',
-                                  detail=f'GitHub HTTP {err.code}') from None
+                                  detail=f'GitHub HTTP {err.code}', transient=transient) from None
             finally:
                 err.close()
         except OSError as err:
@@ -176,7 +179,7 @@ class GitHub:
                 raise SourceError('unavailable', detail='GitHub TLS connection failed') from None
             if isinstance(reason, TimeoutError):
                 raise RequestTimeout() from None
-            raise SourceError('unavailable', detail='GitHub transport error') from None
+            raise SourceError('unavailable', detail='GitHub transport error', transient=True) from None
         except (ValueError, RecursionError, http.client.HTTPException):
             raise SourceError('unavailable', detail='GitHub response rejected') from None
 
@@ -264,6 +267,8 @@ def report(state, login=None):
 
 def run(store, stop, path, consumer=None):
     client = consumer or GitHub()
+    # One bounded recovery window per worker startup, never rearmed by a cache clear.
+    startup_retries = iter(STARTUP_RETRY_DELAYS)
     previous = None
     due = 0.0
     while not stop.is_set():
@@ -291,6 +296,7 @@ def run(store, stop, path, consumer=None):
             try:
                 if cfg:
                     data = client.collect(cfg[0], cfg[1], token)
+                    startup_retries = iter(())
                     interval = max(interval, client.detail_retry)
             except SourceError as err:
                 if err.state == 'auth_failed':
@@ -299,6 +305,10 @@ def run(store, stop, path, consumer=None):
                 else:
                     retain = True
                 data = report(err.state, cfg[0])
+                if err.transient and not err.retry:
+                    interval = next(startup_retries, interval)
+                else:
+                    startup_retries = iter(())
                 interval = max(interval, err.retry)
                 detail = err.detail
             try:

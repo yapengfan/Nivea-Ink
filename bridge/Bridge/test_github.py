@@ -28,6 +28,61 @@ class Reply(io.BytesIO):
 
 
 class GithubTests(unittest.TestCase):
+    def worker_requests(self, replies, interval=900):
+        # Exercise the real worker and HTTP error classification without waiting or going online.
+        times = []
+        responses = iter(replies)
+
+        class Clock:
+            seconds = 0
+
+            def is_set(self):
+                return len(times) == len(replies) or self.seconds > 7200
+
+            def wait(self, seconds):
+                self.seconds += seconds
+
+        clock = Clock()
+
+        def upstream(req, timeout):
+            times.append(clock.seconds)
+            reply = next(responses)
+            if isinstance(reply, Exception):
+                raise reply
+            return Reply(reply)
+
+        with patch.dict(os.environ, {'NIVEA_GITHUB_TOKEN': ''}), \
+             patch.object(gh, 'local_config', return_value=('example', (), interval)), \
+             patch.object(gh, 'time') as timer:
+            timer.monotonic.side_effect = lambda: clock.seconds
+            timer.time.return_value = 0
+            gh.run(bridge.Store(), clock, None, gh.GitHub(upstream))
+        return times
+
+    def test_startup_retry_then_normal_cadence_even_after_later_failure(self):
+        replies = [urllib.error.URLError(OSError()), TimeoutError(), TimeoutError(),
+                   urllib.error.HTTPError('url', 503, '', {}, None), [], OSError(), []]
+        self.assertEqual(self.worker_requests(replies), [0, 15, 15, 45, 105, 1005, 1905])
+        self.assertEqual(self.worker_requests([OSError(), [], []], 1200), [0, 15, 1215])
+
+    def test_startup_retries_are_bounded(self):
+        self.assertEqual(self.worker_requests([OSError() for _ in range(7)]),
+                         [0, 15, 45, 105, 225, 525, 1425])
+
+    def test_startup_respects_auth_rate_limits_and_invalid_responses(self):
+        for code, headers, delay in [(401, {}, 900), (403, {}, 900), (404, {}, 900),
+                                     (429, {'Retry-After': '1800'}, 1800),
+                                     (503, {'Retry-After': '120'}, 900)]:
+            with self.subTest(code=code):
+                error = urllib.error.HTTPError('url', code, '', headers, None)
+                self.assertEqual(self.worker_requests([error, []]), [0, delay])
+        self.assertEqual(self.worker_requests([{'unexpected': True}, []]), [0, 900])
+        self.assertEqual(self.worker_requests([gh.ssl.SSLCertVerificationError(), []]), [0, 900])
+
+    def test_partial_inventory_ends_startup_retry(self):
+        replies = [OSError(), [repo('one')], OSError(), OSError(), OSError(), []]
+        self.assertEqual(self.worker_requests(replies), [0, 15, 15, 15, 915, 1815])
+
     def test_only_timeouts_get_one_immediate_retry(self):
         timeout = urllib.error.URLError(TimeoutError())
         with patch.object(gh.time, 'sleep') as wait:
