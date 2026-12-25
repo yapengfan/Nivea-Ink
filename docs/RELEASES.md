@@ -1,5 +1,20 @@
 # 发布件与交付身份索引
 
+## V0.47 · 2026-12-25 · 低电保护与恢复
+
+[代码合并点 76cb033](https://github.com/yapengfan/Nivea-Ink/commit/76cb0331d59752d56774220018e611aa06580088) · [完整基线](baselines/Nivea-Ink-Project-Baseline-v0.47.md) · [验收范围与回退](verification/POWER-RECOVERY-01.md)
+
+H716 应用对应 `8bde784`。Bridge 主线保留 `c144b2f` 的 GitHub 首次采集重试，本次未更换 Bridge。受控低压恢复通过，真实低电量耗尽后的充电恢复待验证。以下为原专项的本机维护材料，本次没有另发 GitHub Release。
+
+| 文件 | 用途 | SHA-256 |
+| --- | --- | --- |
+| `H716-POWER-RECOVERY-01-source.zip` | `8bde784` 的固件源码 | `81f9223650a73a3c5a90a239cc934df698e0723bf1206405b67f5437b1f01654` |
+| `H716-POWER-RECOVERY-01.bin` | 5,834,496 B 已部署应用 | `e1cd656e462515d13313561655da7408096324c2424603a40b1f261e1713fa70` |
+| `device/final-app0.bin` | 6,553,600 B 最终整槽读回 | `789395e9593e73f5aefea6940e49304d0db35ef85c917bcc3d9ca74342b5a718` |
+| `device/original-app0.bin` | 6,553,600 B 直接回退至 V0.46 的 `bf83984` | `9b18d3ccf4c6c6de92ee1066c535d54f0fd76846863b49e0c7bbd1b266e7138b` |
+
+---
+
 ## V0.46 · 2026-12-19 · 主线基线归档
 
 [代码合并点 587af16](https://github.com/yapengfan/Nivea-Ink/commit/587af161a4ae81a6f71856f1116c085c533b9195) · [完整基线](baselines/Nivea-Ink-Project-Baseline-v0.46.md) · [实机验收、证据与回退链](verification/POWER-OPT-V0.46.md)

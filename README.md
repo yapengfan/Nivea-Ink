@@ -6,7 +6,7 @@ Nivea Ink turns a 4.7-inch electronic-paper display into a quiet, always-visible
 
 This repository contains the H716 firmware, the Windows Bridge, the JSON V1.0 data protocol, hardware assets, and user/developer documentation.
 
-> **[V0.46 baseline](docs/baselines/Nivea-Ink-Project-Baseline-v0.46.md)** · H716 `bf83984` and Windows BLE Bridge `9bef7b0` are on `main` at `587af16`. The battery indicator dropped 18 percentage points in four hours of use. Full runtime remains unverified. See [device observations and rollback points](docs/verification/POWER-OPT-V0.46.md).
+> **[V0.47 baseline](docs/baselines/Nivea-Ink-Project-Baseline-v0.47.md)** · H716 `8bde784` adds low-voltage shutdown and timed recovery. Controlled checks passed. Recovery after actual battery depletion remains unverified. See [device evidence and rollback](docs/verification/POWER-RECOVERY-01.md).
 
 > **License:** Nivea Ink's original code and documentation are released under the MIT License (Copyright 2026 Yapeng Fan). Third-party components keep their own licenses; `firmware/LICENSE` (GPLv3) and third-party font/library terms are not relicensed by MIT. See [License status](docs/LICENSE-STATUS.md).
 
@@ -82,7 +82,7 @@ Detailed instructions: [Getting started](docs/GETTING_STARTED.md) · [Installati
 
 ## Downloads
 
-V0.46 is the current source baseline. See the [H716 automatic power management build](firmware/auto-pm/README.md). The public downloads below correspond to V0.45.
+V0.47 is the current source baseline. See the [H716 automatic power management build](firmware/auto-pm/README.md). The public downloads below correspond to V0.45.
 
 [Nivea Ink V0.45](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45) includes the accepted source snapshot (`Nivea-Ink-V0.45-source.zip`), the Windows deployment package (`Nivea-Ink-Windows-Bridge.zip`) and `SHA256SUMS.txt`. The original H716 binary contains local compiler paths and stays in the maintenance archive. [Release identities](docs/RELEASES.md) include the accepted image digest.
 
@@ -132,7 +132,7 @@ Validated:
 
 Not yet claimed:
 
-- Long-term RTC stability, battery calibration, board current, runtime and enclosed thermal performance.
+- Recovery after complete battery depletion, long-term RTC stability, battery calibration, board current, runtime and enclosed thermal performance.
 - Compatibility with boards other than the H716.
 - A full factory-image flash path for a completely blank board; the validated build is an **application image**. See [Installation](docs/INSTALLATION.md#firmware-flash).
 

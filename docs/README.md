@@ -17,13 +17,14 @@ Start here if you want to **use** Nivea Ink. Developer and maintainer material i
 
 ## Download status
 
-The public package below predates the V0.46 source baseline. Use the [automatic PM build](../firmware/auto-pm/README.md) for the current firmware.
+The public package below predates the V0.47 source baseline. Use the [automatic PM build](../firmware/auto-pm/README.md) for the current firmware.
 
 [Nivea Ink V0.45](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45) provides the source snapshot, Windows BLE Bridge ZIP and SHA-256 manifest. The validated H716 BIN contains local build paths and is archived privately. [Build instructions](BUILD_FROM_SOURCE.md) and [release identities](RELEASES.md) describe the application image.
 
 ## Project status
 
-- The H716 runs `bf83984` with Windows BLE Bridge 0.1.14 (`9bef7b0`). The [V0.46 baseline](baselines/Nivea-Ink-Project-Baseline-v0.46.md) follows `main` at `587af16`.
+- [V0.47](baselines/Nivea-Ink-Project-Baseline-v0.47.md) tracks H716 `8bde784` on `main` at `76cb033`. Windows BLE Bridge 0.1.14 retains the GitHub startup retry change from `c144b2f`.
+- [Low-voltage recovery checks](verification/POWER-RECOVERY-01.md) cover controlled sleep and restart. Recovery after actual depletion is pending. The direct rollback target is [V0.46](baselines/Nivea-Ink-Project-Baseline-v0.46.md) firmware `bf83984`.
 - [V0.46 power and acceptance records](verification/POWER-OPT-V0.46.md) cover the H716 power changes, the four-hour observation, pending full runtime and rollback options.
 - [V0.45 functional acceptance and performance evidence](verification/PERF-01-13-V0.45.md) separate host measurements, on-device observations and remaining hardware work.
 - The launcher requires the Codex CLI. The [current Bridge updater](../bridge/Bridge/README-UPDATE.md) accepts POWER-OPT-FINAL installations only.
