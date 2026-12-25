@@ -171,13 +171,18 @@ static const DRAM_ATTR uint32_t lut_1bpp[256] = {
 /***        exported functions                                              ***/
 /******************************************************************************/
 
+void epd_note_boot(void)
+{
+    if (esp_reset_reason() == ESP_RST_POWERON)
+        stuck_marker = 0;
+}
+
 void epd_init()
 {
     skipping = 0;
     epd_base_init(EPD_WIDTH);
 
-    if (esp_reset_reason() == ESP_RST_POWERON)
-        stuck_marker = 0;
+    epd_note_boot();
     if (stuck_marker == EPD_STUCK_MAGIC) {
         ESP_LOGE("EPD", "panel inhibited after stuck worker; power cycle required");
         return;

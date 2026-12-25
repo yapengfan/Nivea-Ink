@@ -114,6 +114,9 @@ void epd_poweroff_all();
 /** Initialize shift-register outputs even if frame allocation fails. */
 void epd_supply_init(void);
 
+/** Observe a real power cycle even if low voltage postpones epd_init. */
+void epd_note_boot(void);
+
 /** H716 QP5 command state and accumulated ON time. Presenter task only.
  *  Includes an ongoing interval. This cannot measure current or rail voltage. */
 bool epd_supply_enabled(void);
