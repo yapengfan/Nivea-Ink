@@ -1,8 +1,63 @@
 #include <cassert>
 #include <cstdio>
 #include "power_stats.h"
+#include "power_recovery.h"
+
+static void recovery() {
+    using Battery::estimate;
+    unsigned reads = 0;
+    auto invalid = [&]() { ++reads; return Battery::Reading{}; };
+    auto good = [&]() { ++reads; return estimate(3600); };
+    auto low = [&]() { ++reads; return estimate(3450); };
+    auto r = estimate(3451);
+    assert(!Recovery::confirmLow(r, low) && reads == 0);
+    r = {};
+    assert(!Recovery::confirmLow(r, low) && reads == 0);
+    r = estimate(3450);
+    assert(!Recovery::confirmLow(r, good) && reads == 1 && r.mv == 3600);
+    r = estimate(3350);
+    assert(!Recovery::confirmLow(r, invalid) && reads == 2);
+    r = estimate(3450);
+    assert(Recovery::confirmLow(r, low) && reads == 4);
+
+    // USB-only board / unavailable ADC, ordinary vs. protected.
+    reads = 0;
+    r = {};
+    assert(!Recovery::holdBoot(r, false, true, low) && reads == 0);
+    assert(Recovery::holdBoot(r, true, false, good) && reads == 0);
+    r = estimate(3599);
+    assert(Recovery::holdBoot(r, true, false, good) && reads == 0);
+    assert(!Recovery::holdBoot(r, false, false, low) && reads == 0);
+    assert(Recovery::holdBoot(r, false, true, low) && reads == 1);
+    assert(Recovery::holdBoot(r, false, true, invalid) && reads == 2);
+    r = estimate(3400);
+    unsigned spike = 0;
+    assert(Recovery::holdBoot(r, false, true, [&]() {
+        return estimate(++spike == 1 ? 3650 : 3420);
+    }) && spike == 2);
+    r = estimate(4200);
+    assert(!Recovery::holdBoot(r, false, true, invalid) && reads == 2);
+    assert(Recovery::holdBoot(r, true, false, invalid) && reads == 3);
+    r = estimate(3600);
+    assert(!Recovery::holdBoot(r, true, false, good) && reads == 5);
+    unsigned count = 0;
+    assert(Recovery::holdBoot(r, true, false, [&]() {
+        return estimate(++count == 1 ? 3700 : 3599);
+    }) && count == 2);
+
+    unsigned stage = 0;
+    assert(Recovery::retrySeconds(stage) == 0); // manual shutdown
+    for (auto seconds : {120u, 300u, 900u, 1800u, 1800u}) {
+        stage = Recovery::nextStage(stage, 3430);
+        assert(Recovery::retrySeconds(stage) == seconds);
+    }
+    assert(Recovery::retrySeconds(Recovery::nextStage(0, 3200)) == 1800);
+    assert(Recovery::retrySeconds(Recovery::nextStage(1, 0)) == 1800);
+    std::puts("PASS low-voltage confirmation, invalid ADC, cold/EXT0/recovery gates, rebound and timer backoff");
+}
 
 int main() {
+    recovery();
     Energy::Counters c;
     c.cpu.change(50, 240, false);
     c.cpu.change(60050, 80, false);

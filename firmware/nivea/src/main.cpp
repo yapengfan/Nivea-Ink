@@ -10,6 +10,7 @@
 #include <utilities.h>
 #include "ble_server.h"
 #include "power_button.h"
+#include "power_recovery.h"
 #include "power_stats.h"
 #include "sleep_guard.h"
 #if defined(NIVEA_AUTO_PM)
@@ -105,6 +106,21 @@ void readClock(uint32_t now) {
     lastClockRead = now;
 }
 #if defined(ARDUINO_ARCH_ESP32)
+// Retained only across deep sleep. No boot counter or low-voltage writes to NVS.
+RTC_DATA_ATTR uint32_t lowStage = 0;
+unsigned bootStage = 0;
+int bootWake = 0, bootMv = 0;
+
+void logRecovery() {
+    Serial.printf("[RECOVERY] reset=%d wake=%d prior_stage=%u boot_mv=%d\n",
+                  int(esp_reset_reason()), bootWake, bootStage, bootMv);
+}
+
+Battery::Reading sampleAgain() {
+    delay(400);
+    return Battery::sample();
+}
+
 void reportEnergy(bool final = false) {
 #if NIVEA_POWER_TRACE
     auto &c = Energy::counts();
@@ -131,6 +147,7 @@ void reportEnergy(bool final = false) {
     Serial.printf("[ENERGY] samples=%u invalid=%u last_mv=%d min_mv=%d reset=%d brownout=%u shutdown=%u\n",
                   unsigned(c.samples), unsigned(c.invalid), c.lastMv, c.minMv, int(esp_reset_reason()),
                   unsigned(esp_reset_reason() == ESP_RST_BROWNOUT), unsigned(final));
+    logRecovery(); // Also accessible when the USB host missed the boot messages.
     Serial.printf("[ENERGY] epd_enable_us=%llu enabled=%u\n",
                   epd_supply_on_us(), unsigned(epd_supply_enabled()));
     BleServer::reportTraffic();
@@ -138,40 +155,92 @@ void reportEnergy(bool final = false) {
     (void)final;
 #endif
 }
-void shutdownDevice() {
+void shutdownDevice(bool low = false, bool early = false) {
     constexpr auto key = gpio_num_t(BUTTON_1);
     static_assert(BUTTON_1 == 21, "H716 wake button");
-    if (esp_sleep_enable_ext0_wakeup(key, 0) != ESP_OK) {
+    const bool keyArmed = esp_sleep_enable_ext0_wakeup(key, 0) == ESP_OK;
+    if (!keyArmed && !low) {
         state.record("Wake configuration failed");
         return;
     }
-    const auto now = millis();
-    readClock(now);
-    syncFocusClock(now);
-    focus.tick(now, focusWall(now));
-    if (!focus.checkpoint(focusWall(now))) {
-        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
-        state.record("Focus save failed");
-        publishFocus(RefreshSource::FocusTick);
-        return;
+    if (!low) {
+        const auto now = millis();
+        readClock(now);
+        syncFocusClock(now);
+        focus.tick(now, focusWall(now));
+        if (!focus.checkpoint(focusWall(now))) {
+            esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
+            state.record("Focus save failed");
+            publishFocus(RefreshSource::FocusTick);
+            return;
+        }
     }
-    // Called only between synchronous presentations. No new display or BLE poll follows.
+    // Low-voltage exits rely on the last persisted Focus transition and wall
+    // clock, as for power loss. Do not write flash on a falling rail.
+    if (!early) {
 #if defined(NIVEA_AUTO_PM)
-    AutoSleep::shutdown();
+        AutoSleep::shutdown();
 #endif
-    reportEnergy(true);
-    BleServer::stopForSleep();
-    if (displayReady) epd_poweroff_all();
-    detachInterrupt(digitalPinToInterrupt(BUTTON_1));
+        reportEnergy(true);
+        BleServer::stopForSleep();
+    }
+    // Arm AFTER AutoSleep::shutdown discards the IDF tickless-idle timer.
+    lowStage = low ? Recovery::nextStage(lowStage, state.battery.mv) : 0;
+    const uint32_t retry = Recovery::retrySeconds(lowStage);
+    const bool timed = retry && esp_sleep_enable_timer_wakeup(uint64_t(retry) * 1000000) == ESP_OK;
+    epd_poweroff_all();
+    if (!early || !bootStage) {
+        if (early) {
+            // Cold low boot: put the touch controller to sleep once. Timer
+            // probes must not wake it, mount storage, draw or start BLE.
+            const bool bus = Services::begin();
+            Input::begin(Services::bus(), bus, Display::Width, Display::Height);
+        }
+        detachInterrupt(digitalPinToInterrupt(BUTTON_1));
+        Input::prepareDeepSleep();
+    } else {
+        rtc_gpio_deinit(key);
+        pinMode(BUTTON_1, INPUT_PULLUP);
+    }
     // The release guard also leaves the GT911 asleep for at least 80 ms
     // before an immediate EXT0 wake could reinitialize the shared I2C bus.
-    Input::prepareDeepSleep();
-    ReleaseGuard release(millis());
-    while (!release.ready(digitalRead(BUTTON_1) == LOW, millis()))
+    const auto started = millis();
+    ReleaseGuard release(started);
+    bool keyWake = keyArmed;
+    while (!release.ready(digitalRead(BUTTON_1) == LOW, millis())) {
+        if (timed && millis() - started >= 2500) {
+            // A held key must not cause a tight wake/reboot loop.
+            if (keyArmed && esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0) == ESP_OK)
+                keyWake = false;
+            break;
+        }
         delay(5);
+    }
     rtc_gpio_pullup_en(key);
     rtc_gpio_pulldown_dis(key);
+    Serial.printf("[RECOVERY] sleep_low=%u mv=%d stage=%u retry_s=%u ext0=%u\n",
+                  unsigned(low), state.battery.mv, unsigned(lowStage), timed ? retry : 0, unsigned(keyWake));
     esp_deep_sleep_start();
+}
+
+void checkBootPower() {
+    const auto reset = esp_reset_reason();
+    bootWake = int(esp_sleep_get_wakeup_cause());
+    if (reset != ESP_RST_DEEPSLEEP || lowStage > Recovery::LastStage) lowStage = 0;
+    bootStage = lowStage;
+    // QP5 must be initialized before the very first ADC measurement. Leave
+    // I2S, display memory, BLE and persistent storage untouched until cleared.
+    epd_note_boot();
+    epd_supply_init();
+    state.battery = Battery::sample();
+    if (Recovery::holdBoot(state.battery, bootStage || reset == ESP_RST_BROWNOUT,
+                           reset == ESP_RST_POWERON, sampleAgain))
+        shutdownDevice(true, true);
+    lowStage = 0;
+    bootMv = state.battery.mv;
+    logRecovery();
+    Energy::counts().sample(bootMv);
+    lastBatterySample = millis();
 }
 #endif
 
@@ -421,6 +490,7 @@ void setup() {
     Serial.begin(115200);
 #if defined(ARDUINO_ARCH_ESP32)
     if (!rxReady) Serial.println("[INPUT] Limited serial RX capacity");
+    checkBootPower();
 #endif
     logLoopStack("setup_enter");
     BridgeClient::loadDisplayFaults(state);
@@ -432,11 +502,6 @@ void setup() {
     state.touchReady =
         Input::begin(Services::bus(), state.busReady, Display::Width, Display::Height);
     Power::begin(millis());
-#if defined(ARDUINO_ARCH_ESP32)
-    state.battery = Battery::sample();
-    Energy::counts().sample(state.battery.mv);
-    lastBatterySample = millis();
-#endif
     state.art = &localArt();
     state.buildStamp = __DATE__ " " __TIME__;
     state.flashBytes = ESP.getFlashChipSize();
@@ -491,6 +556,10 @@ void loop() {
         state.battery = Battery::sample();
 #if defined(ARDUINO_ARCH_ESP32)
         Energy::counts().sample(state.battery.mv);
+        if (Recovery::confirmLow(state.battery, sampleAgain)) {
+            shutdownDevice(true);
+            return;
+        }
 #endif
         if (state.battery.needsRefresh(shownBattery))
             requestedSources |= uint16_t(RefreshSource::Battery);
