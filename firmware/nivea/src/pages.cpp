@@ -924,7 +924,7 @@ void maintenancePage(Canvas &c, const Navigation &n, const ProductData &d) {
         backLink(c, u8"返回");
         for (unsigned i = 0; i < d.logCount; ++i) {
             const int y = Top + 69 + int(i) * 46;
-            char number[8];
+            char number[12];
             std::snprintf(number, sizeof number, "%02u", d.logCount - i);
             if (i) hairline(c, y, 1, 7);
             overviewCaption(c, span(0, 1, y + 15, 22), number);
@@ -1083,7 +1083,7 @@ void newsPage(Canvas &c, const Navigation &n, const NewsData &news) {
         heading(c, span(0, 8, NewsListY + 52, 44), status, 28);
         return;
     }
-    char folio[16];
+    char folio[28];
     std::snprintf(folio, sizeof folio, "%02d / %02d",
                   n.scroll / NewsRows + 1, (news.count + NewsRows - 1) / NewsRows);
     uiNumber(c, span(7, 1, Top + 1, 28), folio, 17, Align::Right);
@@ -1257,7 +1257,7 @@ void drawPage(Canvas &c, const Navigation &n, const ProductData &d) {
         --first;
     while (last + 1 < int(Page::Count) && Routes[last + 1].section == route.section)
         ++last;
-    char folio[24];
+    char folio[28];
     std::snprintf(folio, sizeof folio, "%02d / %02d", int(n.page) - first + 1, last - first + 1);
     overviewCaption(c, {878, 508, 50, 24}, folio, Align::Right);
 }
