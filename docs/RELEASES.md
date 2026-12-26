@@ -1,5 +1,22 @@
 # 发布件与交付身份索引
 
+## V0.48 · 2026-12-26 · 低电保护复检间隔
+
+[代码合并点 16265f3](https://github.com/yapengfan/Nivea-Ink/commit/16265f34dce17fa7e4b31e6b72cdc54c324534e4) · [完整基线](baselines/Nivea-Ink-Project-Baseline-v0.48.md) · [验收范围与回退](verification/POWER-RECOVERY-02.md)
+
+H716 应用对应 `74e6ef9`。低电保护首次常规复检仍为 2 分钟，后续每 5 分钟复检。保留原保护阈值、手动关机和按键唤醒。本版沿用原 Bridge。三组定向回归、构建、整槽读回和启动观察通过。真实低电量耗尽后的充电恢复待验证。
+
+以下摘要来自本机 `PR02/artifacts/SHA256SUMS.txt`。本次只更新主线文档，没有另发 GitHub Release。
+
+| 文件 | 用途 | SHA-256 |
+| --- | --- | --- |
+| `H716-POWER-RECOVERY-02-source.zip` | `74e6ef9` 的固件源码 | `b8194e26713fcaeddd524ff320c9c3f46d15ec4a1f1bde9dd63bc8aa3eebe2d8` |
+| `firmware/H716-POWER-RECOVERY-02.bin` | 5,834,464 B 已部署应用 | `e63df67a948772c06262915cc6693cbcf158ce601de562fc694188caead42c2e` |
+| `device/final-app0.bin` | 6,553,600 B 最终整槽读回 | `a0a4439ca5fc51cfbff0512c86c409bccb6792cc3ed7c20e7132d09b4159ce08` |
+| `device/original-app0.bin` | 6,553,600 B 直接回退至 V0.47 的 `8bde784` | `789395e9593e73f5aefea6940e49304d0db35ef85c917bcc3d9ca74342b5a718` |
+
+---
+
 ## V0.47 · 2026-12-25 · 低电保护与恢复
 
 [代码合并点 76cb033](https://github.com/yapengfan/Nivea-Ink/commit/76cb0331d59752d56774220018e611aa06580088) · [完整基线](baselines/Nivea-Ink-Project-Baseline-v0.47.md) · [验收范围与回退](verification/POWER-RECOVERY-01.md)
