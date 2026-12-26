@@ -801,8 +801,8 @@ void devicePage(Canvas &c, const ProductData &d) {
 }
 
 void connectionsPage(Canvas &c, const ProductData &d) {
-    // Two line pictograms identify the radio and the desktop host. Their
-    // labels are separate because the BLE link and Bridge can disagree.
+    // A paired BLE link does not identify the peer as Windows or Android.
+    // A phone snapshot can also outlive its connection.
     for (int i = -3; i <= 3; ++i) {
         c.line(78 + i, 169, 78 + i, 269, 2);
         c.line(78 + i, 169, 103 + i, 194, 2);
@@ -810,12 +810,15 @@ void connectionsPage(Canvas &c, const ProductData &d) {
         c.line(48 + i, 189, 103 + i, 244, 2);
         c.line(103 + i, 244, 78 + i, 269, 2);
     }
-    for (int i = 0; i < 5; ++i)
-        c.border({495 + i, 184 + i, 78 - 2 * i, 60 - 2 * i}, 2);
-    c.fill({488, 251, 92, 5}, 2);
+    for (int i = -3; i <= 3; ++i) {
+        c.line(493, 200 + i, 571, 200 + i, 2);
+        c.line(550, 179 + i, 571, 200 + i, 2);
+        c.line(571, 238 + i, 493, 238 + i, 2);
+        c.line(514, 259 + i, 493, 238 + i, 2);
+    }
     for (int i = 0; i < 2; ++i) {
         const int col = 1 + i * 4;
-        overviewCaption(c, span(col, 3, 181, 25), i ? u8"电脑 / BRIDGE" : u8"蓝牙 / BLE");
+        overviewCaption(c, span(col, 3, 181, 25), i ? u8"同步 / LINK" : u8"蓝牙 / BLE");
         const Text status = i ? d.bridge : d.bleStatus;
         const Box box = span(col, 3, 220, 54);
         auto style = uiType(29, true);
@@ -824,11 +827,11 @@ void connectionsPage(Canvas &c, const ProductData &d) {
     }
     hairline(c, 311);
     overviewCaption(c, span(0, 2, 348, 25), "WI-FI");
-    overviewCaption(c, span(3, 2, 348, 25), u8"手机直连");
-    overviewCaption(c, span(6, 2, 348, 25), u8"手机数据来源");
+    overviewCaption(c, span(3, 2, 348, 25), u8"支持的音乐来源");
+    overviewCaption(c, span(6, 2, 348, 25), u8"手机音乐");
     value(c, span(0, 3, 385, 36), d.wifi, 23);
-    value(c, span(3, 3, 385, 36), u8"未配置", 23);
-    value(c, span(6, 2, 385, 36), d.phoneData ? u8"已有桥接快照" : u8"暂无数据", 23);
+    value(c, span(3, 3, 385, 36), u8"电脑 / 手机", 23);
+    value(c, span(6, 2, 385, 36), d.phoneData ? u8"已有快照" : u8"暂无数据", 23);
 }
 
 constexpr int SystemHardwareFields = 14;
