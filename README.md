@@ -6,7 +6,7 @@ Nivea Ink turns a 4.7-inch electronic-paper display into a quiet, always-visible
 
 This repository contains the H716 firmware, the Windows Bridge, the JSON V1.0 data protocol, hardware assets, and user/developer documentation.
 
-> **[V0.47 baseline](docs/baselines/Nivea-Ink-Project-Baseline-v0.47.md)** · H716 `8bde784` adds low-voltage shutdown and timed recovery. Controlled checks passed. Recovery after actual battery depletion remains unverified. See [device evidence and rollback](docs/verification/POWER-RECOVERY-01.md).
+> **[POWER-RECOVERY-02](docs/verification/POWER-RECOVERY-02.md)** · H716 `74e6ef9` caps the low-voltage recheck interval at five minutes on top of [V0.47](docs/baselines/Nivea-Ink-Project-Baseline-v0.47.md). Recovery after actual battery depletion remains unverified.
 
 > **License:** Nivea Ink's original code and documentation are released under the MIT License (Copyright 2026 Yapeng Fan). Third-party components keep their own licenses; `firmware/LICENSE` (GPLv3) and third-party font/library terms are not relicensed by MIT. See [License status](docs/LICENSE-STATUS.md).
 
