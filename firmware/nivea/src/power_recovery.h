@@ -49,7 +49,8 @@ inline unsigned nextStage(unsigned previous, int mv) {
     return previous + 1;
 }
 inline uint32_t retrySeconds(unsigned stage) {
-    constexpr uint16_t seconds[] = {0, 120, 300, 900, 1800};
-    return seconds[stage < LastStage ? stage : LastStage];
+    if (stage == 0) return 0; // Manual shutdown remains key-only.
+    // Keep the diagnostic stages, but never wait over five minutes to recheck VBAT.
+    return stage == 1 ? 120 : 300;
 }
 }
