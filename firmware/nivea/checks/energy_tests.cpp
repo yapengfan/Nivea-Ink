@@ -47,13 +47,15 @@ static void recovery() {
 
     unsigned stage = 0;
     assert(Recovery::retrySeconds(stage) == 0); // manual shutdown
-    for (auto seconds : {120u, 300u, 900u, 1800u, 1800u}) {
+    for (auto seconds : {120u, 300u, 300u, 300u, 300u}) {
         stage = Recovery::nextStage(stage, 3430);
         assert(Recovery::retrySeconds(stage) == seconds);
     }
-    assert(Recovery::retrySeconds(Recovery::nextStage(0, 3200)) == 1800);
-    assert(Recovery::retrySeconds(Recovery::nextStage(1, 0)) == 1800);
-    std::puts("PASS low-voltage confirmation, invalid ADC, cold/EXT0/recovery gates, rebound and timer backoff");
+    assert(stage == Recovery::LastStage);
+    assert(Recovery::retrySeconds(Recovery::nextStage(0, 3200)) == 300);
+    assert(Recovery::retrySeconds(Recovery::nextStage(1, 0)) == 300);
+    assert(Recovery::retrySeconds(Recovery::LastStage + 1) == 300);
+    std::puts("PASS low-voltage confirmation, invalid ADC, cold/EXT0/recovery gates, rebound and 120/300s retry cap");
 }
 
 int main() {
