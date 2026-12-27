@@ -103,42 +103,91 @@ public class MusicTest {
                 ack.put("status","error").toString().getBytes(StandardCharsets.UTF_8)));
     }
 
-    @Test public void coalesceInFlightAndRelease() {
+    @Test public void capturesAtTwentyPublishesAtFifteen() {
         Outbox q = new Outbox();
-        assertNull(q.take(0));
         assertTrue(q.change(LIVE));
         assertFalse(q.change(LIVE));
-        assertSame(LIVE, q.take(100));
-        assertTrue(q.change(PAUSE));
-        assertTrue(q.change(NEXT));
-        assertNull(q.take(150));
-        q.delivered(200);
-        assertSame(NEXT, q.take(201));
-        q.delivered(202);
-        assertNull(q.take(203));
+        assertSame(LIVE, q.take(0,T));
+        for (int i=1;i<=19;i++) {
+            q.change(new MusicPacket.Track("playing","Skip "+i,"artist","Android"));
+            assertNull(q.take(i*1000,T+i*1000));
+            if (i == 1) q.delivered();
+        }
+        q.change(NEXT);
+        assertNull(q.take(20000,T+20000));
+        q.change(PAUSE);
+        assertSame(NEXT,q.take(30000,T+30000));
+        assertEquals(T+20000,q.sentAt());
+        q.delivered();
+        assertNull(q.take(40000,T+40000));
+        assertSame(PAUSE,q.take(45000,T+45000));
+        q.delivered();
         assertTrue(q.change(MusicPacket.Track.stop()));
-        assertTrue(q.take(209).stopped());
-        q.delivered(210);
-        assertNull(q.take(90000));
+        assertTrue(q.take(60000,T+60000).stopped());
+        q.delivered();
+        assertTrue(q.silent());
+        assertNull(q.take(90000,T+90000));
+        assertNull(q.finish(T+90001));
     }
 
-    @Test public void heartbeatAndRestoredSession() {
+    @Test public void minuteHeartbeatHandbackAndRestoredSession() {
         Outbox q = new Outbox();
+        assertNull(q.take(0,T));
         q.change(LIVE);
-        q.take(10);
-        q.delivered(70);
-        assertNull(q.take(35069));
-        assertEquals(LIVE, q.take(35070));
         q.newLink();
-        assertEquals(LIVE, q.take(35071));
-        q.delivered(35072);
+        assertSame(LIVE,q.take(0,T));
+        q.delivered();
+        for(int t:new int[]{15000,20000,30000,40000}) assertNull(q.take(t,T+t));
+        assertSame(LIVE,q.take(45000,T+45000));
+        assertEquals(T+40000,q.sentAt());
+        q.delivered();
+        assertSame(LIVE,q.take(60000,T+60000)); // sample in the next minute
+        q.newLink(); // ACK lost, replay only the latest fresh sample
+        q.change(NEXT);
+        assertSame(NEXT,q.take(60001,T+60001));
+        assertNull(q.finish(T+60002)); // single writer
+        q.delivered();
+        assertTrue(q.finish(T+60003).stopped());
+        q.delivered();
+        assertTrue(q.silent());
+        assertEquals(T+60004,q.timestamp(T+60003));
+        assertEquals(T,q.timestamp(T));
+        assertThrows(IllegalStateException.class,q::delivered);
+    }
+
+    @Test public void oneSampleAfterLongDozeAndNoBurst() {
+        Outbox q=new Outbox();
+        q.change(LIVE);
+        q.take(0,T);
+        q.delivered();
         q.change(PAUSE);
-        assertEquals(PAUSE, q.take(35073));
-        q.delivered(35074);
-        assertNull(q.take(70074));
-        assertEquals(T, q.timestamp(T));
-        assertEquals(T + 1, q.timestamp(T));
-        assertEquals(T - 2500, q.timestamp(T - 2500));
+        q.change(NEXT);
+        assertSame(NEXT,q.take(640000,T+640000));
+        q.delivered();
+        assertNull(q.take(640001,T+640001));
+        assertEquals(655000,q.due());
+    }
+
+    @Test public void exportCadence() throws Exception {
+        StringBuilder csv=new StringBuilder("seconds,callback,sent,sampleMs\n");
+        for (int scenario=0;scenario<3;++scenario) {
+            Outbox q=new Outbox();
+            String name="";
+            for(int sec=0;sec<=180;sec++) {
+                int k=scenario==0 ? 0 : scenario==1 ? sec/2 :
+                        sec<3 ? 0 : sec<8 ? sec : sec<35 ? 10 : sec<47 ? 11 : sec<51 ? 12 : 13;
+                name="t"+k;
+                q.change(new MusicPacket.Track("playing",name,"artist","test"));
+                MusicPacket.Track emitted=q.take(sec*1000,T+sec*1000);
+                csv.append(sec).append(",").append(name).append(",")
+                        .append(emitted==null?"":emitted.title).append(",")
+                        .append(emitted==null?"":q.sentAt()).append("\n");
+                if (emitted!=null) q.delivered();
+            }
+        }
+        Path out=Path.of(System.getProperty("ink.wire"));
+        Files.createDirectories(out);
+        Files.write(out.resolve("cadence.csv"),csv.toString().getBytes(StandardCharsets.UTF_8));
     }
 
     @Test public void exportHostPackets() throws Exception {

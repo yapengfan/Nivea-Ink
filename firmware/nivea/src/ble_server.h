@@ -11,6 +11,7 @@ void reportTraffic();
 uint32_t nextWaitMs(uint32_t now);
 void stopForSleep();
 bool connected();
+uint32_t generation();
 bool ready();
 uint32_t lastActivityMs();
 uint32_t lastBulkMs();

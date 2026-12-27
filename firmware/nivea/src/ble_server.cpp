@@ -59,6 +59,7 @@ struct CompletedMessage {
     uint16_t chunkTotal = 0;
     uint32_t expectedCrc32 = 0;
     uint32_t completedAt = 0;
+    uint32_t generation = 0;
     Sync::Body payload;
     size_t length = 0;
 };
@@ -83,6 +84,7 @@ PendingAck g_pendingAck;
 // Only a hint. Ownership, ordering, CRC and admission stay inside poll().
 RadioPolicy::Inbox g_work;
 ConnectionEvent g_connEvent;
+std::atomic<uint32_t> g_generation{0};
 std::atomic<uint16_t> g_connHandle{0xffff};
 std::atomic<uint32_t> g_lastActivityMs{0}, g_lastBulkMs{0};
 std::atomic<bool> g_connLowPower{false};
@@ -259,6 +261,7 @@ void setJsonValue(NimBLECharacteristic *characteristic, const char *json) {
 
 class PocServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer *pServer, ble_gap_conn_desc *desc) override {
+        ++g_generation;
         g_connHandle = desc->conn_handle;
         const auto now = millis();
         g_lastBulkMs = now; // security and first sync always use the fast profile
@@ -292,6 +295,7 @@ class PocServerCallbacks : public NimBLEServerCallbacks {
     }
 
     void onDisconnect(NimBLEServer *, ble_gap_conn_desc *desc) override {
+        ++g_generation;
         g_connHandle = 0xffff;
         g_connLowPower = false;
         if (xSemaphoreTake(g_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
@@ -436,6 +440,7 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
                 g_rx.buffer.get()[g_rx.used] = 0;
                 g_completed.payload.swap(g_rx.buffer);
                 g_completed.completedAt = millis();
+                g_completed.generation = g_generation.load();
                 g_completed.ready = true;
                 g_rx.reset();
             }
@@ -466,7 +471,9 @@ void processMessage(CompletedMessage &msg) {
     }
 
     try {
+        if (msg.generation != g_generation.load()) return;
         Sync::BlePacket packet;
+        packet.generation = msg.generation;
         if (!packet.parse(std::move(msg.payload), msg.length)) {
             sendAckNotification(buildErrAck(msg.msgId, "json_parse_error"));
             return;
@@ -536,7 +543,9 @@ void BleServer::begin(Delivery delivery) {
 
     g_requestChar = service->createCharacteristic(
         BlePoc::kRequestCharUuid, NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC);
-    setJsonValue(g_requestChar, "{}");
+    // Existing readers pick only first/day/offset. The encrypted characteristic
+    // also advertises the optional Android adapter without adding GATT handles.
+    setJsonValue(g_requestChar, "{\"mobile\":1}");
     service->start();
 
     NimBLEAdvertising *advertising = NimBLEDevice::getAdvertising();
@@ -601,6 +610,7 @@ void BleServer::poll() {
             completed.ready = true;
             completed.length = g_completed.length;
             completed.completedAt = g_completed.completedAt;
+            completed.generation = g_completed.generation;
             completed.msgId = g_completed.msgId;
             completed.chunkTotal = g_completed.chunkTotal;
             completed.expectedCrc32 = g_completed.expectedCrc32;
@@ -639,10 +649,11 @@ void BleServer::poll() {
 
 }
 
+uint32_t BleServer::generation() { return g_generation.load(); }
 void BleServer::setRequest(int first, int day, int offset) {
     if (!g_requestChar) return;
     char out[128];
-    snprintf(out, sizeof out, "{\"first\":%d,\"day\":%d,\"offset\":%d}", first, day, offset);
+    snprintf(out, sizeof out, "{\"first\":%d,\"day\":%d,\"offset\":%d,\"mobile\":1}", first, day, offset);
     setJsonValue(g_requestChar, out);
 }
 

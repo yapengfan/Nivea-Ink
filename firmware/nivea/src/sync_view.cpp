@@ -162,6 +162,9 @@ bool Projection::update(ProductData &ui, const Receiver &r, int64_t now, bool no
             ui.agendaNotice = u8"读取失败";
         }
     }
+    if (agendaQuality == Quality::Live && r.entries[Calendar].packet &&
+        (*r.entries[Calendar].packet)["source"] == "phone")
+        ui.agendaNotice = u8"手机";
     if (!ui.agendaNotice && agendaQuality == Quality::Cached)
         ui.agendaNotice = u8"缓存";
     if (agendaQuality == Quality::Stale)

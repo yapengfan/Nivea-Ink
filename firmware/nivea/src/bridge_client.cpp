@@ -8,6 +8,7 @@
 #include <rapidjson/stringbuffer.h>
 #include "cache_record.h"
 #include "calendar_range.h"
+#include "phone_overlay.h"
 #include "sync_view.h"
 #include "sync_refresh.h"
 #include <Arduino.h>
@@ -41,15 +42,47 @@ struct Reply {
     bool online, stale;
     uint32_t id;
     int http;
+    uint32_t generation;
+    bool phone;
     Doc *parsed; // FIFO is byte-copied; exactly one consumer adopts it.
 };
 QueueHandle_t queue = nullptr, calendarMailbox = nullptr;
 struct CalendarRangeReply {
     CalendarEvents::Request key;
+    uint32_t generation;
+    bool phone;
     Doc *parsed;
 };
 QueueHandle_t calendarRangeReply = nullptr;
 CalendarEvents::Cache *rangeCache = nullptr;
+// Keep the desktop selections, timestamps, month cache and pending disk writes
+// independent. Phone-only calendar titles and GitHub data never enter Flash.
+struct MobileCalendar {
+    CalendarEvents::Cache cache;
+    CalendarEvents::Cache *desktop;
+    CalendarSnapshot snapshot;
+};
+MobileCalendar *mobileCalendar = nullptr;
+PhoneOverlay phoneCalendar, phoneGitHub;
+const char *desktopCache = nullptr;
+void restoreDesktop(ProductData &ui, uint32_t now) {
+    if (phoneGitHub.restore(receiver.entries[GitHub])) {
+        ui.githubCache = desktopCache;
+        changes.touch(GitHub, now);
+    }
+    if (phoneCalendar.restore(receiver.entries[Calendar])) {
+        rangeCache = mobileCalendar->desktop;
+        ui.calendarEvents = rangeCache;
+        view.calendarSnapshot = mobileCalendar->snapshot;
+        changes.touch(Calendar, now);
+        changes.touch(Page::Calendar, now);
+    }
+    if (mobileCalendar) {
+        mobileCalendar->~MobileCalendar();
+        free(mobileCalendar);
+        mobileCalendar = nullptr;
+    }
+}
 std::atomic<unsigned> queuePeak{0};
 
 enum Link { Unconfigured, Joining, Offline, Syncing, Paired, Denied, Failure, Backpressure };
@@ -284,10 +317,22 @@ bool receiveBle(BlePacket &packet) {
     Slot slot = Count;
     bool live = true, stale = false;
     const bool quota = type == "nivea.quota.snapshot";
-    const bool range = type == "nivea.calendar.range";
+    const bool mobileToday = type == "nivea.phone.calendar";
+    const bool mobileGit = type == "nivea.phone.github";
+    const bool mobileRange = type == "nivea.phone.range";
+    const bool range = type == "nivea.calendar.range" || mobileRange;
     const bool calendar = type == "nivea.calendar.snapshot";
     const bool observation = type == "nivea.usage.observation";
-    if (quota || range || calendar || observation) {
+    if (mobileToday) {
+        if (!rangeCache || !d.HasMember("payload") || !d["payload"].IsObject() ||
+            !d["payload"].HasMember("source") || d["payload"]["source"] != "phone" ||
+            !d["payload"].HasMember("type") || d["payload"]["type"] != "calendar.today" ||
+            !packet.unwrap(d["payload"], 65536)) return false;
+        slot = Calendar;
+    } else if (mobileGit) {
+        if (packet.size > GitHubMaxBytes) return false;
+        slot = GitHub;
+    } else if (quota || range || calendar || observation) {
         if (!d.HasMember("payload") || !d["payload"].IsObject()) return false;
         auto &v = d["payload"];
         if (calendar) {
@@ -300,6 +345,8 @@ bool receiveBle(BlePacket &packet) {
                 !v.HasMember("day") || !v["day"].IsInt() ||
                 !v.HasMember("offset") || !v["offset"].IsInt()) return false;
             CalendarRangeReply reply{};
+            reply.generation = packet.generation;
+            reply.phone = mobileRange;
             reply.key.first = v["first"].GetInt();
             reply.key.day = v["day"].GetInt();
             reply.key.offset = v["offset"].GetInt();
@@ -330,7 +377,7 @@ bool receiveBle(BlePacket &packet) {
         if (slot == Count) return false;
     }
     Reply msg{slot, observation ? nullptr : packet.bytes.get(), int(packet.size),
-              live, stale, 0, 200, packet.doc.get()};
+              live, stale, 0, 200, packet.generation, mobileToday || mobileGit, packet.doc.get()};
     if (xQueueSend(queue, &msg, 0) != pdTRUE) return false;
     packet.doc.release();
     if (!observation) packet.bytes.release();
@@ -449,8 +496,10 @@ void begin(ProductData &ui) {
         }
     }
     link = Joining;
-    if (queue) BleServer::begin(receiveBle);
-    else link = Failure;
+    if (queue) {
+        BleServer::begin(receiveBle);
+        if (rangeCache) BleServer::setRequest(0, 0, -1);
+    } else link = Failure;
 }
 void pollCalendar(ProductData &ui, const Navigation &nav, uint32_t now) {
     if (!rangeCache)
@@ -474,7 +523,8 @@ void pollCalendar(ProductData &ui, const Navigation &nav, uint32_t now) {
     CalendarRangeReply reply{};
     if (xQueueReceive(calendarRangeReply, &reply, 0) == pdTRUE) {
         std::unique_ptr<Doc> parsed(reply.parsed);
-        if (key == reply.key) {
+        if (key.offset >= 0 && key == reply.key && reply.generation == BleServer::generation() &&
+            reply.phone == phoneCalendar.active()) {
             CalendarEvents::Result result{};
             if (parsed && CalendarEvents::readRangeValue(*parsed, key, result))
                 rangeCache->apply(result, now);
@@ -501,7 +551,7 @@ void pollCalendar(ProductData &ui, const Navigation &nav, uint32_t now) {
 
 uint32_t nextWaitMs(uint32_t now, Page visible) {
     if (Serial.available() > 0 || (queue && uxQueueMessagesWaiting(queue)) ||
-        (calendarMailbox && uxQueueMessagesWaiting(calendarMailbox)) ||
+        (calendarMailbox && !phoneCalendar.active() && uxQueueMessagesWaiting(calendarMailbox)) ||
         (calendarRangeReply && uxQueueMessagesWaiting(calendarRangeReply)))
         return 0;
     return Deadline::sooner(changes.visibleWaitMs(now, visible), BleServer::nextWaitMs(now));
@@ -523,6 +573,15 @@ void poll(ProductData &ui, uint32_t now) {
     static int previous = -1;
     int state = link.load();
     bool changed = false;
+    static uint32_t previousGeneration = 0;
+    const auto generation = BleServer::generation();
+    if (generation != previousGeneration || !bleConnected) {
+        previousGeneration = generation;
+        if (phoneGitHub.active() || mobileCalendar) {
+            restoreDesktop(ui, now);
+            changed = true;
+        }
+    }
     if (state != previous) {
         ui.wifi = WiFi.status() == WL_CONNECTED ? "Connected" : "Offline";
         ui.bridge = links[state];
@@ -548,6 +607,10 @@ void poll(ProductData &ui, uint32_t now) {
     bool received = queue && xQueueReceive(queue, &msg, 0) == pdTRUE;
     std::unique_ptr<Doc> parsed(received ? msg.parsed : nullptr);
     if (received) msg.parsed = nullptr; // Never retain a DOM pointer in the pending raw cache.
+    if (received && (generation != msg.generation || (msg.phone && !bleConnected))) {
+        free(msg.body);
+        received = false;
+    }
     if (received && msg.slot == Count) {
         usageObservation = !msg.online ? UsageObservation{} :
             parsed ? usageObservationValue(*parsed) : parseUsageObservation(msg.body, msg.size);
@@ -561,7 +624,35 @@ void poll(ProductData &ui, uint32_t now) {
         const auto previousNewsFault = receiver.newsFault;
         if (msg.body) {
             bool contentChanged = false, musicHeartbeat = false;
-            const char *result =
+            const char *result;
+            if (msg.phone) {
+                auto &overlay = msg.slot == Calendar ? phoneCalendar : phoneGitHub;
+                const bool first = !overlay.active();
+                if (msg.slot == Calendar && !mobileCalendar) {
+                    auto *memory = heap_caps_malloc(sizeof(MobileCalendar), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                    if (memory) mobileCalendar = new (memory) MobileCalendar{};
+                }
+                result = msg.slot == Calendar && !mobileCalendar ? "MEMORY" :
+                    overlay.put(receiver, msg.slot, msg.body, msg.size, utc(ui.rtc), contentChanged,
+                                std::move(parsed));
+                if (first && overlay.active()) {
+                    if (msg.slot == Calendar) {
+                        mobileCalendar->desktop = rangeCache;
+                        mobileCalendar->snapshot = view.calendarSnapshot;
+                        view.calendarSnapshot.reason = CalendarReason::None;
+                        view.calendarSnapshot.at = view.calendarSnapshot.nextStart = UnknownTime;
+                        rangeCache = &mobileCalendar->cache;
+                        ui.calendarEvents = rangeCache;
+                        changes.touch(Page::Calendar, now);
+                    } else {
+                        desktopCache = ui.githubCache;
+                        ui.githubCache = "Phone / RAM";
+                    }
+                }
+            } else if ((msg.slot == Calendar && phoneCalendar.active()) ||
+                       (msg.slot == GitHub && phoneGitHub.active())) {
+                result = "SOURCE";
+            } else result =
                 receiver.accept(msg.body, msg.size, msg.slot, Origin::Bridge, utc(ui.rtc),
                                 msg.online && state != Failure && state != Denied &&
                                     state != Offline && state != Joining,
@@ -572,7 +663,7 @@ void poll(ProductData &ui, uint32_t now) {
                 changed = true;
                 if (contentChanged) {
                     changes.touch(msg.slot, now, musicHeartbeat);
-                    if (cacheAllowed(msg.slot, fsReady, msg.size)) {
+                    if (!msg.phone && cacheAllowed(msg.slot, fsReady, msg.size)) {
                         free(pending[msg.slot].body);
                         pending[msg.slot] = msg;
                         msg.body = nullptr;
@@ -608,7 +699,8 @@ void poll(ProductData &ui, uint32_t now) {
             const bool saved = persist(Slot(i), p.body, p.size);
             if (i == GitHub) {
                 const char *label = saved ? "SPIFFS" : "Cache write failed / RAM";
-                if (strcmp(ui.githubCache, label)) {
+                if (phoneGitHub.active()) desktopCache = label;
+                else if (strcmp(ui.githubCache, label)) {
                     ui.githubCache = label;
                     changes.touch(GitHub, now);
                 }
@@ -623,7 +715,7 @@ void poll(ProductData &ui, uint32_t now) {
     }
     // The mailbox holds the latest value. A failed receive leaves the current
     // snapshot intact and avoids zeroing a 1 KiB stack object on every poll.
-    if (calendarMailbox && xQueueReceive(calendarMailbox, &view.calendarSnapshot, 0) == pdTRUE) {
+    if (calendarMailbox && !phoneCalendar.active() && xQueueReceive(calendarMailbox, &view.calendarSnapshot, 0) == pdTRUE) {
         changed = true;
         changes.touch(Calendar, now);
     }
