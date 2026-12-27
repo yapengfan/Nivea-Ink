@@ -6,7 +6,6 @@ import android.provider.DocumentsContract.Document;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.SystemClock;
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.EnumMap;
 import java.util.concurrent.*;
@@ -68,20 +67,14 @@ final class Collectors implements AutoCloseable {
                 yield News.saved(Http.read(r.openInputStream(file),1_048_576),stamp,System.currentTimeMillis());
             }
             case CALENDAR, RANGE -> PhoneCalendar.read(r, value, query);
-            case QUOTA -> {
-                Uri file = Uri.parse(value);
-                if (!"content".equals(file.getScheme())) throw new FileNotFoundException();
-                yield Quota.parse(Http.read(r.openInputStream(file),8192), System.currentTimeMillis());
-            }
             default -> throw new IllegalArgumentException("Not a background source");
         };
     }
 
     static String issue(Source s, Exception ex) {
-        if (ex instanceof SecurityException) return s==Source.QUOTA || s==Source.NEWS ?
+        if (ex instanceof SecurityException) return s==Source.NEWS ?
                 "请重新选择文件" : "请重新授权";
         if (ex instanceof Http.Limited) return "请求受限，稍后重试";
-        if (s == Source.QUOTA) return ex instanceof IOException ? "请重新选择额度文件" : "额度快照无效";
         if (s == Source.CALENDAR || s == Source.RANGE) return "请检查日历权限、选择和事件数量";
         if (s == Source.NEWS) return "新闻暂不可用";
         if (s == Source.GITHUB) return "请检查公开用户名或网络";

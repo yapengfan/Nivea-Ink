@@ -1,6 +1,8 @@
-# Nivea Ink 直连 · Android 0.2.0
+# Nivea Ink 直连 · Android 0.2.1
 
-在 Android 12 或更高版本上，把自己选择的数据直接发给 H716。手机作为蓝牙发送端，可以在电脑关机时工作。公开数据仍需要手机联网，Codex 额度只读已有电脑快照。[V0.49 原音乐版的实机记录](../docs/verification/UI-NAV-ANDROID-V0.49.md)和[当前版本的验证范围](../docs/verification/ANDROID-DATA-01.md)分开保留。
+在 Android 12 或更高版本上，把自己选择的数据直接发给 H716。手机作为蓝牙发送端，可以在电脑关机时工作。公开数据需要手机联网。只提供音乐、天气、新闻、GitHub 和日程五项独立来源。Codex 额度仍由电脑 Bridge 提供，手机没有导入、转发或更新额度的入口。
+
+[原音乐版实机记录](../docs/verification/UI-NAV-ANDROID-V0.49.md) · [0.2.0 历史验证](../docs/verification/ANDROID-DATA-01.md) · [0.2.1 集成实机记录](../docs/verification/UI-CLEAN-01-DEVICE-01.md)
 
 ## 开始使用
 
@@ -18,24 +20,17 @@
 | 新闻 | 45 分钟 | 可选 BBC World、BBC 中文、BBC Technology、Guardian、AP 经 Flipboard、Nature。也可手动指定公开 RSS 文件作为缓存。新闻最多 20 条、32 KiB，同一出版方最多 8 条。来源有网络限制时保留失败提示。 |
 | GitHub | 15 分钟 | 按[公开用户名](https://docs.github.com/en/rest/repos/repos#list-repositories-for-a-user)读取最近推送的公开仓库，最多一个 100 项响应，显示 8 项。满页时不冒充完整汇总。未请求私有仓库、提交和 Release 详情。 |
 | 日程 | 今日 5 分钟，月历可见时按需 | 按 [CalendarContract.Instances](https://developer.android.com/identity/providers/calendar-provider) 展开已选日历。按北京时间投影今日、下一项和 42 格日历。所选日期每次最多返回 3 项，可翻页。全天按日期、结束日排他。 |
-| Codex 额度 | 每 2 分钟检查选定文件 | 转发 10 分钟内的电脑额度快照，保留原采集时间，始终标成缓存。过期后仅供手机查看。没有新的电脑数据就无法得知当前账户额度。 |
 
 GitHub 和日程直连需配套候选固件。设备原有日历功能应已启用。旧版未声明相应能力时，手机显示「仅预览」，不会抢占电脑来源。新固件会将手机 GitHub 和日程暂存在 RAM，连接结束后恢复电脑视图。气象与新闻继续使用设备已有的来源校验、缓存和过期策略。手机不会更改电脑配置。
 
-## 额度快照
+## 在手机上更换来源
 
-[Codex App Server](https://developers.openai.com/codex/app-server/) 的 `account/rateLimits/read` 依赖已登录会话。本版本保留电脑上的登录边界。可从源码根目录手动运行以下命令，把结果写到自选的私有目录，再通过自己的文件传输方式交给手机。
-
-```powershell
-py -3.12 -B android/tools/export_quota.py "D:\我的私有目录"
-```
-
-工具只写 `nivea-quota.json`，只保留两组剩余百分比、可空重置时间、来源及原始更新时间。严禁把账号文件或配对文件交给应用。后续文件如被存储提供方替换并失去原授权，需重新选择文件。应用使用[系统文件选择器](https://developer.android.com/training/data-storage/shared/documents-files)的单文档只读授权，停用时释放。请勿将导出目录放入 Git。
+停止同步，点对应行，再点「更换」。天气支持按城市名或拼音搜索并选择城市，无需手机定位权限。GitHub 支持输入任意公开用户名，显示该用户最近更新的公开仓库，不支持单独勾选仓库或访问私有仓库。新闻可增减内置来源。日程只读一个由你选择的可见日历。变更后点「开始同步」。
 
 ## 传输和权限
 
 - 音乐仅取媒体会话元数据，不录音或发送歌词、封面、进度及通知正文。视频和播客也可能发布媒体会话。没有可用曲名时不虚构曲目。
-- 网络只用于选定的公开接口，使用 HTTPS，限制请求域名、大小和超时。日程、音乐和额度不会发往这些网站。只读取已选择的可见日历，不写入日程。同步会把标题与时间显示在墨水屏上，断开连接也不能立即抹去已显示的画面。
+- 网络只用于选定的公开接口，使用 HTTPS，限制请求域名、大小和超时。日程和音乐不会发往这些网站。只读取已选择的可见日历，不写入日程。同步会把标题与时间显示在墨水屏上，断开连接也不能立即抹去已显示的画面。
 - 同一时间只执行一个蓝牙操作。保留加密读、系统绑定、MTU 分片、CRC、回执、4～60 秒退避及连接恢复补发。周期采用 Android 普通后台调度，系统休眠可能延后。没有常驻唤醒锁。
 - 仅选音乐时，暂停或停止后为正常发送留出一个窗口，约 45 秒后释放连接。选了其它来源时，停止播放不会中断这些来源。明确停止同步时尽力发送结束状态，最多等 2.5 秒。握手和结束连接不受正常采样周期限制。
 - 同一首歌的同一份样本只发送一次。新样本同一分钟且距已确认样本不足 35 秒时抑制心跳。过分钟保留保鲜机会。电子纸仍按原有合并窗口和最终像素决定是否物理刷新。
@@ -58,4 +53,4 @@ checks\h716.cmd "%TEMP%\nivea-music-interop"
 
 Android 单元测试写出分片样本。C++ 程序校验分片、CRC、真实固件协议校验器、音乐接收、来源选择、时间边界和页面绘制。还可用 `h716-music.exe --captured <样本目录> <消息ID> ...` 回放已记录的合成样本。每个 test-ID.bin 包含多组大端两字节长度和原始 NI 写入数据。测试不访问电脑蓝牙、生产配置或真实日常媒体记录。
 
-在仓库根目录运行 `py -3.12 -B android/checks/desktop_parity.py`，核对 Windows 发布器与手机发包时间轴、白名单导出和月历请求读取。为测试提供 `INK_PUBLIC_FIXTURES` 时，从该目录读取公开响应 weather.dat、github.dat、guardian-world.dat 及 ap-top.dat。使用 `h716-music.exe --mobile-capture <目录> <消息ID> ...` 可回放含六个来源及分页的受控样本。回放使用虚拟接收端记录的 NI 帧，不需要接入用户手机。
+在仓库根目录运行 `py -3.12 -B android/checks/desktop_parity.py`，核对 Windows 发布器与手机发包时间轴和月历请求读取。为测试提供 `INK_PUBLIC_FIXTURES` 时，从该目录读取公开响应 weather.dat、github.dat、guardian-world.dat 及 ap-top.dat。使用 `h716-music.exe --mobile-capture <目录> <消息ID> ...` 可回放兼容本版的受控样本及分页数据。回放使用虚拟接收端记录的 NI 帧，不需要接入用户手机。

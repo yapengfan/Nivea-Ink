@@ -145,13 +145,9 @@ static void mobile(const string &dir) {
         auto &d = *p.doc;
         if (slot == Calendar && d.HasMember("payload"))
             assert(p.unwrap(d["payload"],65536));
-        if (slot == Quota) {
-            assert(d["payload"]["status"] == "cached");
-            assert(p.unwrap(d["payload"]["snapshot"],65536));
-        }
         bool changed = false;
         auto result = overlay ? overlay->put(dst,slot,p.bytes.get(),p.size,at,changed,std::move(p.doc))
-                              : dst.accept(p.bytes.get(),p.size,slot,Origin::Bridge,at,slot!=Quota,
+                              : dst.accept(p.bytes.get(),p.size,slot,Origin::Bridge,at,true,
                                            false,&changed,std::move(p.doc));
         std::cout << "Receiver " << id << " -> " << result << std::endl;
         return string(result);
@@ -162,15 +158,14 @@ static void mobile(const string &dir) {
     check("phone news",accept(r,602,News,nullptr,now)=="OK");
     check("public repo view",accept(r,603,GitHub,&gh,now)=="OK" && gh.active());
     check("selected calendar",accept(r,604,Calendar,&cal,now)=="OK" && cal.active());
-    check("quota snapshot keeps its age",accept(r,605,Quota,nullptr,now)=="OK" &&
-        r.quality(Quota,now)==Quality::Cached && r.quality(Quota,now+601000)==Quality::Stale);
+    check("phone batch has no account quota", !r.entries[Quota].packet);
     projection.update(ui,r,now);
     check("actual Today weather",view(ui.weatherPlace)=="Test");
     check("mobile rows and marks",ui.eventCount==4 && ui.news.count==1 && ui.github.count==1);
     render("phone-today",ui,Page::Today);
     render("phone-github",ui,Page::GitHub);
     render("phone-news",ui,Page::News);
-    render("phone-quota",ui,Page::Overview);
+    render("phone-overview",ui,Page::Overview);
     for(int id: {606,607,608,609}) {
         auto p=parse(id);
         assert((*p.doc)["type"]=="nivea.phone.range");
@@ -231,7 +226,7 @@ static void mobile(const string &dir) {
 }
 
 // One complete opt-in session from the Android validation app. Replay only
-// test calendars, public feeds and generated quota values, never a phone dump.
+// test calendars and public feeds, never a phone dump.
 static int captureAll(int argc, char **argv) {
     Receiver receiver;
     receiver.configure("Open-Meteo", "", "computer", true);
@@ -270,10 +265,6 @@ static int captureAll(int argc, char **argv) {
         else if (type == "nivea.phone.calendar") {
             slot = Calendar; layer = &calendar;
             assert(p.unwrap(d["payload"],65536));
-        } else if (type == "nivea.quota.snapshot") {
-            slot = Quota;
-            assert(d["payload"]["status"]=="cached");
-            assert(p.unwrap(d["payload"]["snapshot"],65536));
         }
         assert(slot != Count);
         const auto at = timestampMs((*p.doc)["updatedAt"].GetString());
@@ -282,7 +273,7 @@ static int captureAll(int argc, char **argv) {
         bool changed = false;
         const char *code = layer ?
             layer->put(receiver, slot, p.bytes.get(), p.size, now, changed, std::move(p.doc)) :
-            receiver.accept(p.bytes.get(), p.size, slot, Origin::Bridge, now, slot!=Quota,
+            receiver.accept(p.bytes.get(), p.size, slot, Origin::Bridge, now, true,
                             false, &changed, std::move(p.doc));
         std::cout << type << " -> " << code << std::endl;
         assert(!std::strcmp(code, "OK"));
@@ -291,11 +282,11 @@ static int captureAll(int argc, char **argv) {
     assert(receiver.music(now)==PhoneMusic && ui.phoneData && ui.music.title.size);
     assert(ui.eventCount > 0 && range && calendar.active() && repositories.active());
     assert(ui.github.count && ui.news.count && ui.news.cached && ui.weatherPlace.size);
-    assert(receiver.quality(Quota,now)==Quality::Cached && receiver.quality(Weather,now)==Quality::Live);
+    assert(!receiver.entries[Quota].packet && receiver.quality(Weather,now)==Quality::Live);
     for (auto page : {Page::Music,Page::Today,Page::Overview,Page::GitHub,Page::News})
         render("mobile-" + std::to_string(int(page)),ui,page);
     std::cout << "PASS captured GATT -> H716, feeds=" << ui.news.count << " repos=" << ui.github.count
-              << " calendar=" << ui.eventCount << " quota=cached news=cached, 5 page renders\n";
+              << " calendar=" << ui.eventCount << " news=cached, 5 page renders\n";
     return 0;
 }
 

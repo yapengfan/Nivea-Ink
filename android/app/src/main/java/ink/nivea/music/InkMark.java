@@ -97,12 +97,6 @@ final class InkMark extends View {
                 c.drawLine(16,3,16,7,p);
                 c.drawLine(8,15,11,15,p);
             }
-            case QUOTA -> {
-                c.drawArc(2,4,22,24,154,232,false,p);
-                c.drawLine(3,18.5f,21,18.5f,p);
-                c.drawLine(12,14,16,9,p);
-                c.drawCircle(12,14,1.4f,p);
-            }
             default -> { }
         }
     }

@@ -42,12 +42,6 @@ public class DataTest {
         return new JSONObject().put("current",current).put("hourly",hours)
                 .put("timezone","Asia/Shanghai").put("daily",daily);
     }
-    static JSONObject quota() throws Exception {
-        return Payload.envelope("codex.quota","computer",NOW)
-                .put("data",new JSONObject()
-                        .put("fiveHour",new JSONObject().put("remainingPercent",0).put("resetAt",JSONObject.NULL))
-                        .put("weekly",new JSONObject().put("remainingPercent",79.5).put("resetAt",Payload.at(NOW+HOUR))));
-    }
     static List<Agenda.Event> events(){
         long start=Agenda.midnight(DAY);
         return new ArrayList<>(List.of(
@@ -89,21 +83,10 @@ public class DataTest {
         assertEquals(0,json(GitHub.packet(new JSONArray(),"empty",NOW)).getJSONObject("data").getInt("owned"));
     }
 
-    @Test public void noGuessingAndNoSecrets() throws Exception {
-        JSONObject q=quota();
-        Payload p=Quota.parse(q.toString(),NOW+500);
-        assertEquals(NOW+600000,p.expires);
-        assertEquals("cached",inner(p).getString("status"));
-        JSONObject clean=inner(p).getJSONObject("snapshot");
-        assertEquals(Payload.at(NOW),clean.getString("updatedAt"));
-        assertTrue(clean.getJSONObject("data").getJSONObject("fiveHour").isNull("resetAt"));
-        assertThrows(Exception.class,()->Quota.parse(q.toString(),NOW-200000));
-        assertThrows(Exception.class,()->Quota.parse(q.toString()+"x",NOW));
-        assertThrows(Exception.class,()->Quota.parse(q.put("extra","refuse").toString(),NOW));
-        assertThrows(Exception.class,()->Quota.parse(quota().put("source","phone").toString(),NOW));
-        JSONObject huge=quota();
-        huge.getJSONObject("data").getJSONObject("weekly").put("remainingPercent",101);
-        assertThrows(Exception.class,()->Quota.parse(huge.toString(),NOW));
+    @Test public void independentSourcesOnly() {
+        assertArrayEquals(new Source[]{Source.MUSIC, Source.WEATHER, Source.NEWS,
+                Source.GITHUB, Source.CALENDAR, Source.RANGE},Source.values());
+        assertFalse(Source.MUSIC.needsAdapter());
     }
     @Test public void selectedDayAllDayExclusiveAndPaging() throws Exception {
         JSONObject t=inner(Agenda.project(events(),null,NOW,"test"));
@@ -222,14 +205,14 @@ public class DataTest {
     }
     @Test public void ackRaceRetryAndExpiry() throws Exception {
         Dispatch d=new Dispatch(false,false);
-        Payload old=Quota.parse(quota().toString(),NOW);
-        Payload newer=Quota.parse(quota().put("updatedAt",Payload.at(NOW+5)).toString(),NOW+5);
+        Payload old=Weather.packet(weather(),"Test",NOW);
+        Payload newer=Weather.packet(weather(),"Test 2",NOW+5);
         d.update(old);
         assertSame(old,d.take(0,NOW));
         d.update(newer);
         assertNull(d.take(0,NOW));
         d.delivered();
-        assertFalse(d.acknowledged(Source.QUOTA));
+        assertFalse(d.acknowledged(Source.WEATHER));
         assertSame(newer,d.take(1,NOW+5));
         d.reject(1); d.reset();
         assertNull(d.take(2,NOW+5));
@@ -239,7 +222,7 @@ public class DataTest {
         assertNull(d.take(71000,NOW+71000));
         assertEquals(Long.MAX_VALUE,d.due(NOW+71000));
         d.reset();
-        assertNull(d.take(800000,NOW+800000));
+        assertNull(d.take(HOUR+1,newer.expires));
     }
 
     @Test public void previewAndServiceSharePublicRequestsOnly() throws Exception {
@@ -259,7 +242,7 @@ public class DataTest {
         assertTrue(PublicWindow.eligible(Source.WEATHER,"a"));
         assertTrue(PublicWindow.eligible(Source.NEWS,"63"));
         assertFalse(PublicWindow.eligible(Source.NEWS,"content://local/rss"));
-        for (Source s : new Source[]{Source.CALENDAR, Source.QUOTA, Source.MUSIC, Source.RANGE})
+        for (Source s : new Source[]{Source.CALENDAR, Source.MUSIC, Source.RANGE})
             assertFalse(PublicWindow.eligible(s,"x"));
     }
 
@@ -281,7 +264,6 @@ public class DataTest {
         export(602,News.packet(rss(),List.of(),NOW));
         export(603,GitHub.packet(repos(),"ink-test",NOW));
         export(604,Agenda.project(events(),null,NOW,"test"));
-        export(605,Quota.parse(quota().toString(),NOW));
         export(606,Agenda.project(events(),VISIBLE,NOW,"test"));
         export(607,Agenda.project(events(),new Agenda.Query(DAY-10,DAY,3),NOW,"test"));
         export(608,Agenda.unavailable(VISIBLE,"test",NOW));

@@ -17,7 +17,7 @@ import java.util.function.Consumer;
 /** Settings stay on this phone. No account secrets, embedded browser or broad
  * storage access. All overlays use native focus, font sizing and back gestures. */
 final class SourceEditor implements AutoCloseable {
-    private static final int CALENDAR = 73, DOCUMENT = 74, RSS = 75;
+    private static final int CALENDAR = 73, RSS = 75;
     private final Activity a;
     private final Runnable refresh;
     private final ExecutorService io = Executors.newFixedThreadPool(2);
@@ -38,7 +38,6 @@ final class SourceEditor implements AutoCloseable {
             case NEWS -> "选择新闻源";
             case GITHUB -> "公开仓库";
             case CALENDAR -> "选择日历";
-            case QUOTA -> "选择电脑快照";
             default -> "";
         };
         try {
@@ -47,7 +46,6 @@ final class SourceEditor implements AutoCloseable {
                 case NEWS -> v.startsWith("content://") ? "本地 RSS 文件" : Integer.bitCount(Integer.parseInt(v))+" 个新闻源";
                 case GITHUB -> v;
                 case CALENDAR -> new JSONObject(v).getString("label");
-                case QUOTA -> "仅转发有效快照";
                 case MUSIC -> "跟随播放器";
                 default -> "";
             };
@@ -70,7 +68,6 @@ final class SourceEditor implements AutoCloseable {
             case NEWS -> "从所选媒体获取最多 20 条标题和摘要。也可选择公开 RSS 文件，仅读取 1 MB 以内的文件，按修改时间标记缓存。";
             case GITHUB -> "按公开用户名读取最近更新的仓库。不需要令牌。直连显示需要配套固件。";
             case CALENDAR -> "仅同步选定日历的日期、时间和标题，按北京时间显示。直连月历需要配套固件并启用设备日历。";
-            case QUOTA -> "请选择电脑导出的 nivea-quota.json。按原始采集时间标记为缓存，超过 10 分钟只供查看。请勿选择账号或密钥文件。";
             default -> "";
         };
     }
@@ -123,7 +120,7 @@ final class SourceEditor implements AutoCloseable {
     private void save(Source s, String v) {
         if (closed || MusicService.enabled) return;
         String old=new Selection(a).get(s);
-        if ((s==Source.QUOTA || s==Source.NEWS) && old!=null && old.startsWith("content://") && !old.equals(v)) {
+        if (s==Source.NEWS && old!=null && old.startsWith("content://") && !old.equals(v)) {
             try { a.getContentResolver().releasePersistableUriPermission(Uri.parse(old),
                     Intent.FLAG_GRANT_READ_URI_PERMISSION); }
             catch (SecurityException ignored) { /* permission already revoked */ }
@@ -144,7 +141,6 @@ final class SourceEditor implements AutoCloseable {
                     calendars();
                 else a.requestPermissions(new String[]{Manifest.permission.READ_CALENDAR},CALENDAR);
             }
-            case QUOTA -> chooseFile(DOCUMENT);
             default -> { }
         }
     }
@@ -161,11 +157,11 @@ final class SourceEditor implements AutoCloseable {
         return true;
     }
     void document(int request,int result,Intent intent) {
-        if ((request!=DOCUMENT && request!=RSS) || result!=Activity.RESULT_OK || intent==null || MusicService.enabled) return;
+        if (request!=RSS || result!=Activity.RESULT_OK || intent==null || MusicService.enabled) return;
         Uri file=intent.getData();
         if (file==null || !"content".equals(file.getScheme())) { notice("请选择可读取的文件。"); return; }
         String value=file.toString();
-        Source s=request==DOCUMENT?Source.QUOTA:Source.NEWS;
+        Source s=Source.NEWS;
         run("校验文件", ()->Collectors.read(a.getContentResolver(),s,value,null),p-> {
             try { a.getContentResolver().takePersistableUriPermission(file,Intent.FLAG_GRANT_READ_URI_PERMISSION); }
             catch (SecurityException denied) { notice("该文件不支持持续读取，请另选文件。"); return; }
@@ -173,7 +169,7 @@ final class SourceEditor implements AutoCloseable {
             examples.put(s,p);
             refresh.run();
             open(s);
-        },e->notice(s==Source.NEWS?"请选择带有修改时间的有效 RSS 或 Atom 文件。":Collectors.issue(s,e)));
+        },e->notice("请选择带有修改时间的有效 RSS 或 Atom 文件。"));
     }
     private void preview(Source s,String v) {
         if(pending.contains(s)) return;
