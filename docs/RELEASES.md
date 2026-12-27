@@ -1,8 +1,23 @@
 # 发布件与交付身份索引
 
+## V0.50 · 2026-12-27 · UI 精简与 Android 五项独立直连
+
+[合并点 ba9bb6c](https://github.com/yapengfan/Nivea-Ink/commit/ba9bb6ca34cb0f405f8a02c6d6fb2104f31f0531) · [完整基线](baselines/Nivea-Ink-Project-Baseline-v0.50.md) · [设备验收与回退](verification/UI-CLEAN-01-DEVICE-01.md) · [Android 说明](../android/README.md)
+
+H716 使用 `63eddfc`，Android 0.2.1 使用 `7e715df`，实机记录为 `49e457d`。0.2.0 六来源试验包未部署。保留 V0.49 的 Windows Bridge 0.1.14、原配对和登录任务。GitHub 主线包含源码及验收摘要，本机另存镜像、试用 APK、读回、原始记录和源码快照。此次不另发公开二进制 Release。
+
+| 原始交付件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `H716-UI-CLEAN-01-app.bin` | 5,841,888 | `00723d29c32e86c2b6b75e0bcea4150f3598cf1ed85dfbc660ea58648d0fdf0c` |
+| `Nivea-Ink-Android-0.2.1.apk` | 148,376 | `8becc9aa47c729703bef392f43d14736785484d8605e8868093474c3822de02c` |
+| `Nivea-Ink-UI-CLEAN-01-source.zip` | 26,410,622 | `7bf829147bc931f162ba3bd1af53c8a03bc265ff84e49d32add7820fb47591ff` |
+| `Nivea-Ink-Android-0.2.1-H716-source.zip` | 26,426,909 | `74a41be3a88a7bdfcd265d826fce7b547eecaf2728a838f43d18e0e6c57ef3de` |
+
+前一份源码包用于追溯固件。后一份为集成验收时的完整源码。`Nivea-Ink-V0.50-source.zip` 另含正式基线和索引，其摘要随本地归档保存。
+
 ## V0.49 · 2026-12-27 · 13 页视觉、循环导航与手机音乐直连
 
-[集成代码 de5029b](https://github.com/yapengfan/Nivea-Ink/commit/de5029b5666942df2e68ee0f87c2231dfc31fca3) · [完整基线](baselines/Nivea-Ink-Project-Baseline-v0.49.md) · [实机验收与回退](verification/UI-NAV-ANDROID-V0.49.md) · [Android 说明](../android/README.md)
+[集成代码 de5029b](https://github.com/yapengfan/Nivea-Ink/commit/de5029b5666942df2e68ee0f87c2231dfc31fca3) · [完整基线](baselines/Nivea-Ink-Project-Baseline-v0.49.md) · [实机验收与回退](verification/UI-NAV-ANDROID-V0.49.md) · [Android 0.1.0 说明](https://github.com/yapengfan/Nivea-Ink/blob/3c9840046c70633993d828a25708f1395df78cd6/android/README.md)
 
 H716 已部署 `1df4f14`，包含 `15d06b7` 的八页排版更新。Android `e8a4186` 已在 Galaxy S23 Ultra 上试用。Windows Bridge 0.1.14 沿用原部署。下列为原始交付件的身份清单，试用包、镜像、设备备份和原始日志仅在本机归档。本次不另建公开二进制 Release。
 

@@ -86,6 +86,7 @@ BLE sent type=... status=... updatedAt=...
 Then check each module's status in the authenticated local Snapshot or the device page:
 
 - **Codex:** CLI/account signed in, correct Windows user.
+- **Android handover** · One central can hold the link. Stop phone sync before returning to Windows. On phones with multiple profiles, open the same profile that owns the Bluetooth and calendar permissions. If the weather label still shows the phone city, check again after the next new observation. Matching timestamps with differing payloads do not overwrite the existing reading.
 - **Music** · Check for an active media session. For [Android](../android/README.md), verify media access and release the PC connection first. Stop mobile sync to return to Windows.
 - **Weather:** Windows location permission; PC online; optional manual location.
 - **News:** public feeds reachable; partial failures are valid statuses.

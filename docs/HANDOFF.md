@@ -1,6 +1,6 @@
 # Nivea Ink 工程交接
 
-> 本文保留 2026-12-08 的历史交接内容。现行版本见 [V0.49 基线](baselines/Nivea-Ink-Project-Baseline-v0.49.md) 与[发布索引](RELEASES.md)。
+> 本文保留 2026-12-08 的历史交接内容。现行版本见 [V0.50 基线](baselines/Nivea-Ink-Project-Baseline-v0.50.md) 与[发布索引](RELEASES.md)。
 
 日期：2026-12-08
 

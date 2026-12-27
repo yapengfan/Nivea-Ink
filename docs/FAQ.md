@@ -10,11 +10,11 @@ Only the **LILYGO T5-4.7-S3 H716** is validated. Other ESP32 boards, other e-pap
 
 ## Does the H716 need Wi-Fi or internet?
 
-No. The Windows PC owns the internet connection and collects data. The H716 receives BLE notifications. No phone hotspot is required.
+No. The connected Windows PC or Android phone uses its own internet connection and sends data over BLE. No phone hotspot is required.
 
 ## Does it work without a phone?
 
-Yes. The normal setup is H716 + Windows PC. An [Android phone](../android/README.md) can also send music directly while the computer is disconnected.
+Yes. The normal setup is H716 + Windows PC. An [Android phone](../android/README.md) can also send music, weather, news, public repository data and events from a selected calendar while the computer is disconnected. Codex quota, usage and feed still require Windows.
 
 ## Can I use a Mac or Linux PC?
 

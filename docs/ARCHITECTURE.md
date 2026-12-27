@@ -29,7 +29,9 @@ This page explains how Nivea Ink is put together for developers. For installatio
 └────────────────────────────────────────────────────────────────────┘
 ```
 
-The PC performs all internet and account access. The H716 does not need Wi-Fi, a hotspot or an internet account. The local HTTP endpoint is for diagnostics and the simulator; BLE is the device sync path.
+The diagram shows the Windows path. Windows handles Codex account access. The [Android sender](../android/README.md) can take over the single BLE connection while Windows is disconnected. It collects media sessions and events from the phone and uses its own network for weather, feeds and public repositories. The device keeps desktop and mobile music separate. Temporary calendar and repository views revert on disconnect. Weather and news retain their freshness checks.
+
+The H716 does not need Wi-Fi, a hotspot or an internet account. The local HTTP endpoint serves diagnostics and the simulator. The H716 uses BLE.
 
 ## Windows Bridge
 
@@ -37,7 +39,7 @@ The PC performs all internet and account access. The H716 does not need Wi-Fi, a
 | --- | --- |
 | `bridge/Bridge/bridge.py` | HTTP diagnostic server, Store, collectors, V1.0 packet validation, transport selection |
 | `bridge/Bridge/sources.py` | Windows GSMTC music session |
-| `android/app/` | Direct encrypted music sender when Windows releases the BLE connection |
+| `android/app/` | Five-source Android sender using the same encrypted BLE connection after Windows disconnects |
 | `bridge/Bridge/weather.py` | Windows location + Open-Meteo weather and cache |
 | `bridge/Bridge/news_source.py` | RSS/RDF/Atom collection, validation and cache |
 | `bridge/Bridge/calendar_source.py` | Local ICS calendar today/range data |
@@ -76,7 +78,7 @@ The PC performs all internet and account access. The H716 does not need Wi-Fi, a
 | Board support and driver libraries | `firmware/boards/`, `firmware/nivea/lib/` |
 | Build entry | `firmware/Build-H716.ps1`, `firmware/nivea/platformio.ini` |
 
-The current UI has 13 pages across WORK, LIFE and SYSTEM. The firmware receives BLE notifications, validates frame/CRC/ACK state, caches the latest snapshots/projections, and renders a page only when the existing refresh path requests it. E-paper refresh is intentionally not a high-frequency animation loop.
+The current UI has 13 pages across WORK, LIFE and SYSTEM. The firmware receives GATT writes, validates frames and CRC, acknowledges queue admission and applies source and timestamp checks before updating a page. E-paper refresh is intentionally not a high-frequency animation loop.
 
 ## Source layout
 

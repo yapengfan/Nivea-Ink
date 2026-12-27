@@ -1,6 +1,8 @@
 # Build from source
 
-The [V0.49 baseline](baselines/Nivea-Ink-Project-Baseline-v0.49.md) uses the [H716 automatic PM build](../firmware/auto-pm/README.md) at `1df4f14`. Its isolated ESP-IDF 4.4.7 build includes the Arduino core, NimBLE-Arduino 1.4.3, tickless idle and BLE modem sleep. The accepted artifact is `nivea_pm.bin`, archived as `H716-NAV-LOOP-01.bin`. The build checks that `CONFIG_ESP_PHY_MAC_BB_PD` stays disabled.
+The [V0.50 baseline](baselines/Nivea-Ink-Project-Baseline-v0.50.md) uses the [H716 automatic PM build](../firmware/auto-pm/README.md) at `63eddfc`. Its isolated ESP-IDF 4.4.7 build includes the Arduino core, NimBLE-Arduino 1.4.3, tickless idle and BLE modem sleep. The accepted artifact is `nivea_pm.bin`, archived as `H716-UI-CLEAN-01-app.bin`. The build checks that `CONFIG_ESP_PHY_MAC_BB_PD` stays disabled.
+
+For the optional Android 0.2.1 application, use the [Android build, permissions and signing notes](../android/README.md). Retain the installed signing identity for an in-place upgrade.
 
 The conventional PlatformIO recipe below uses precompiled SDK libraries without the automatic PM configuration. For the V0.45 release, use the [matching tagged instructions](https://github.com/yapengfan/Nivea-Ink/blob/nivea-ink-v0.45/docs/BUILD_FROM_SOURCE.md).
 
@@ -22,7 +24,7 @@ The conventional PlatformIO recipe below uses precompiled SDK libraries without 
 
 ## Firmware build
 
-For the conventional PlatformIO variant only, follow these steps. Use the separate automatic PM instructions above for V0.49.
+For the conventional PlatformIO variant only, follow these steps. Use the separate automatic PM instructions above for V0.50.
 
 From the repository root:
 

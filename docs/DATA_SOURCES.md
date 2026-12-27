@@ -8,10 +8,10 @@ Nivea Ink displays data collected by the Windows Bridge. The H716 never calls th
 | Codex usage | Account usage and local observation evidence | Today, recent days, totals |
 | Codex feed | Local Codex session activity | Recent task events/status |
 | Music | Windows GSMTC or Android MediaSession | Track, artist, playback state, source |
-| Weather | Windows location + Open-Meteo | Current conditions and five-day forecast |
+| Weather | Windows location or Android city selection + Open-Meteo | Current conditions and five-day forecast |
 | News | Public RSS/RDF/Atom feeds | Headlines, summaries, source and time |
-| Calendar | Local ICS file | Today's agenda, 42-day month grid, selected-date events |
-| GitHub | GitHub public REST API | Public repositories, recent commit/release/activity |
+| Calendar | Windows ICS or a user-selected Android calendar | Today's agenda, 42-day month grid, selected-date events |
+| GitHub | GitHub public REST API | Public repositories, plus recent commit and release details on Windows |
 
 ## Required and optional sources
 
@@ -48,9 +48,13 @@ The Bridge reads Codex account/usage data and local Codex session activity. Inst
 - Local “today” observation is a fallback only; it is not an account total.
 - Never share Codex account tokens, session files or another user's Codex home.
 
+## Android direct sync
+
+The [optional companion](../android/README.md) sends music, weather, news, GitHub and calendar data directly to a paired H716. Choose a city manually, select news sources, enter a public GitHub username and grant access to one selected calendar as needed. Media session access is needed only for music. The app does not receive desktop credentials or import a quota snapshot. Stop mobile sync to let Windows reconnect.
+
 ## Music
 
-The [optional Android app](../android/README.md) sends phone music directly over encrypted BLE. Stop mobile sync to let Windows reconnect.
+The phone and the default Windows publisher sample music every 20 seconds and check publication every 15 seconds. A repeated sample can refresh the internal timestamp without causing a screen update.
 
 Windows GSMTC exposes the current media session. There is no separate music account or API key. If nothing is playing, the device shows the stopped/no-track state; that is not necessarily a Bridge failure.
 

@@ -125,7 +125,7 @@ Do not run the foreground launcher and the background task at the same time. Onl
 ## 6. First data
 
 - The H716 starts on the boot/Overview page and updates after the first BLE sync.
-- Swipe left for the next page or right for the previous page. Each section wraps at both ends. Briefly press GPIO21 to change sections.
+- Swipe left for the next page or right for the previous page. Each section wraps at both ends. Briefly press GPIO21 to change sections. The filled dot at the bottom marks the current page within that section.
 - Check the Bridge logs if a module stays empty:
 
 ```text
@@ -137,7 +137,7 @@ See [Data sources](DATA_SOURCES.md) for what each module needs, and [Troubleshoo
 
 ## 7. Daily use
 
-- Leave the Windows PC running and logged in so the Bridge can access your sources.
+- Keep Windows logged in for Codex and other PC sources. For phone-only data, follow the [Android setup guide](../android/README.md) after the PC releases the BLE connection. Stop mobile sync before returning to Windows.
 - The H716 can stay on the BLE connection; disconnect/reconnect is automatic.
 - If you log out/reboot Windows, the `NiveaInk BLE Bridge` task starts after login (when installed).
 - Do not run the old Wi-Fi/HTTP Bridge alongside the BLE Bridge.

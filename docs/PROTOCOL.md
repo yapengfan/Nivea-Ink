@@ -58,6 +58,12 @@ The Bridge also handles:
 
 Treat `nivea.*` device messages as internal transport contracts, not an invitation to change the public module payloads. Firmware and Bridge must be changed together for any protocol change.
 
+## Android companion in V0.50
+
+Android reuses `music.current`, `weather.current` and `news.rss`. The encrypted request characteristic advertises `mobile: 1` for the optional phone extensions. The app checks device support before sending `nivea.phone.github`, `nivea.phone.calendar` or `nivea.phone.range`. Calendar range replies follow the active request. Phone calendar and GitHub views stay in RAM and release their slots on disconnect. Windows continues to use its original payloads. The public schema is unchanged.
+
+An ACK confirms admission to the device queue. A conflicting weather packet with the same observation time leaves the current data intact until a newer valid observation arrives. See [device handover](verification/UI-CLEAN-01-DEVICE-01.md).
+
 ## Status and freshness
 
 Bridge module status values include:

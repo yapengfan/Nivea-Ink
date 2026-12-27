@@ -2,7 +2,7 @@
 
 Use the [V0.45 release](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45) with the [validated firmware and Bridge identities](RELEASES.md).
 
-The asset list here applies to V0.45. See the [V0.49 baseline](baselines/Nivea-Ink-Project-Baseline-v0.49.md) for the current source, automatic PM build and compatible Bridge.
+The asset list here applies to V0.45. See the [V0.50 baseline](baselines/Nivea-Ink-Project-Baseline-v0.50.md) for the current source, automatic PM build and compatible Bridge.
 
 ## 1. Release assets
 

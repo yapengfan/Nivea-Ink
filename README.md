@@ -4,9 +4,9 @@
 
 Nivea Ink turns a 4.7-inch electronic-paper display into a quiet, always-visible desktop companion. A Windows Bridge collects data from your computer and the internet, then sends it to the H716 over encrypted Bluetooth Low Energy. The H716 draws the data on its e-paper screen and keeps working without Wi-Fi or a phone.
 
-This repository contains the H716 firmware, the Windows Bridge, an optional [Android music companion](android/README.md), the JSON V1.0 data protocol, hardware assets, and user/developer documentation.
+This repository contains the H716 firmware, the Windows Bridge, an optional [Android companion](android/README.md), the JSON V1.0 data protocol, hardware assets, and user/developer documentation.
 
-> **[V0.49 baseline](docs/baselines/Nivea-Ink-Project-Baseline-v0.49.md)** · H716 `1df4f14` brings consistent typography to all 13 pages and wraps swipes within each section. [Android music and handover](docs/verification/UI-NAV-ANDROID-V0.49.md) were verified on a Galaxy S23 Ultra. Recovery after actual battery depletion remains unverified.
+> **[V0.50 baseline](docs/baselines/Nivea-Ink-Project-Baseline-v0.50.md)** · H716 `63eddfc` uses section dots across 13 pages. The [integrated device check](docs/verification/UI-CLEAN-01-DEVICE-01.md) covers Android 0.2.1, five direct sources and handover back to Windows. Recovery after actual battery depletion remains unverified.
 
 > **License:** Nivea Ink's original code and documentation are released under the MIT License (Copyright 2026 Yapeng Fan). Third-party components keep their own licenses; `firmware/LICENSE` (GPLv3) and third-party font/library terms are not relicensed by MIT. See [License status](docs/LICENSE-STATUS.md).
 
@@ -17,19 +17,19 @@ This repository contains the H716 firmware, the Windows Bridge, an optional [And
 | Codex quota and usage | Current quota window, usage totals and recent activity |
 | Codex feed | Recent Codex session events and task status |
 | Music | Windows or Android media session, track and playback state |
-| Weather | Current weather and five-day forecast near your Windows location |
+| Weather | Current weather and five-day forecast for the Windows location or a city selected on Android |
 | News | Headlines from configurable RSS / RDF / Atom feeds |
-| Calendar | Today's agenda, month grid and date-range agenda from a local ICS file |
-| GitHub | Public repositories, latest commit/release information and activity |
+| Calendar | Today's agenda and month grid from Windows ICS or a calendar selected on Android |
+| GitHub | Public repositories from Windows or Android, with commit and release details from Windows |
 | SYSTEM pages | Device, connection, hardware, display and maintenance diagnostics |
 
-Everything is rendered on a 960 × 540 4-bit grayscale e-paper panel. The H716 only receives data over BLE; the Windows computer does the internet access.
+Everything is rendered on a 960 × 540 4-bit grayscale e-paper panel. The connected sender handles internet access. The H716 receives the data over BLE.
 
 ## Design principles
 
 - **Quiet by default:** information stays visible without a glowing screen or constant notifications.
-- **Local first:** your data is collected by your Windows computer. No Nivea Ink cloud account is required.
-- **Connectivity** · Use USB-C for flashing and encrypted BLE for daily use. A paired Android phone can take over music while Windows is disconnected. Only one central connects at a time.
+- **Local first:** your computer or phone collects the data you enable. No Nivea Ink cloud account is required.
+- **Connectivity** · Use USB-C for flashing and encrypted BLE for daily use. A paired Android phone can send music, weather, news, public GitHub repositories and calendar events while Windows is disconnected. Only one central connects at a time.
 - **Open protocol, stable payloads:** the Bridge and firmware exchange JSON Schema V1.0; BLE is a transport change, not a data redesign.
 - **Small, inspectable parts:** firmware, Bridge, configuration examples and build scripts are all in this repository.
 
@@ -49,7 +49,7 @@ Windows PC
                    4.7" e-paper
 ```
 
-The Bridge exposes a local diagnostic HTTP endpoint on `127.0.0.1:8765`; it is not the device sync channel. The H716 receives BLE notifications. No hotspot and no H716 internet connection are required.
+The Bridge exposes a local diagnostic HTTP endpoint on `127.0.0.1:8765`; it is not the device sync channel. The H716 receives GATT writes and sends acknowledgements. No hotspot and no H716 internet connection are required.
 
 ## Hardware
 
@@ -82,7 +82,7 @@ Detailed instructions: [Getting started](docs/GETTING_STARTED.md) · [Installati
 
 ## Downloads
 
-V0.49 is the current source baseline. See the [H716 automatic power management build](firmware/auto-pm/README.md). The public downloads below correspond to V0.45.
+V0.50 is the current source baseline. See the [H716 automatic power management build](firmware/auto-pm/README.md). The public downloads below correspond to V0.45.
 
 [Nivea Ink V0.45](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45) includes the accepted source snapshot (`Nivea-Ink-V0.45-source.zip`), the Windows deployment package (`Nivea-Ink-Windows-Bridge.zip`) and `SHA256SUMS.txt`. The original H716 binary contains local compiler paths and stays in the maintenance archive. [Release identities](docs/RELEASES.md) include the accepted image digest.
 
@@ -115,6 +115,7 @@ Maintainers can find the project baseline, handoff and historical verification r
 ## Project layout
 
 ```text
+android/                 Optional Android 12+ companion and interoperability checks
 firmware/nivea/          H716 application, UI, drivers, assets and host checks
 firmware/                board support, repro libraries and build scripts
 bridge/Bridge/           Windows Bridge, BLE publisher, protocol and tests
@@ -128,7 +129,7 @@ Validated:
 - H716 boot, encrypted BLE pairing, reconnect and data sync, partial display updates, GPIO21 shutdown and wake, battery display and SYSTEM pages.
 - Windows Bridge BLE production mode, single-instance background task, recovery and login startup.
 - Codex quota/usage/feed, Windows Music, Open-Meteo weather, RSS news, ICS calendar and GitHub public repository discovery.
-- Open Sans UI and the 13-page layout pass, section-local swipe loops and Android music handover on one Galaxy S23 Ultra.
+- Open Sans UI and the 13-page layout pass, section-local swipe loops, dot footers and five Android sources on one Galaxy S23 Ultra.
 
 Not yet claimed:
 
