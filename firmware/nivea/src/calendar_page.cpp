@@ -154,12 +154,13 @@ void eventPanel(Canvas &c, CalendarEvents::View view, Date selected) {
     }
     const auto offset = unsigned(list->key.offset);
     const auto shown = offset + list->count;
-    if (list->count) {
+    if (list->count && (offset || shown < list->total)) {
         std::snprintf(line, sizeof line, "%u–%u / %u", offset + 1, shown, unsigned(list->total));
         text(c, {EventX + 76, 455, EventWidth - 152, 20}, line, 15, Align::Center);
-    } else
+    } else if (!list->count)
         text(c, {EventX, 324, EventWidth, 27}, u8"此组已无日程", 18);
-    text(c, {EventX + 76, 475, EventWidth - 152, 16}, status, 12, Align::Center, 6);
+    if (view.status != Status::Ready)
+        text(c, {EventX + 76, 475, EventWidth - 152, 16}, status, 12, Align::Center, 6);
     if (offset)
         button(c, PrevEvents, u8"上一组", true);
     if (shown < list->total)

@@ -65,12 +65,18 @@ static string receive(Receiver &r, const string &raw, Slot slot, int64_t time, b
                     nullptr, std::move(packet.doc), nullptr, &heartbeat);
 }
 
-static void render(const string &name, const ProductData &d, Page page = Page::Music) {
+static Frame pixels(const ProductData &d, Page page) {
     Frame frame(Canvas::FrameBytes, 0xff);
     Canvas canvas(frame.data());
     Navigation n;
     n.page = page;
     drawPage(canvas, n, d);
+    return frame;
+}
+
+static void render(const string &name, const ProductData &d, Page page = Page::Music) {
+    auto frame = pixels(d, page);
+    Canvas canvas(frame.data());
     std::ofstream out(name + ".pgm", std::ios::binary);
     out << "P5\n960 540\n255\n";
     for (int y = 0; y < Canvas::Height; ++y)
@@ -305,6 +311,7 @@ int main(int argc, char **argv) {
     Projection projection;
     ProductData ui;
     bool beat = false;
+    Frame musicPlaying, overviewPlaying;
     for (int i = 0; i < 6; i++) {
         string raw = load(string(argv[1]) + "/" + std::to_string(i) + ".bin", 500+i);
         auto now = t + offsets[i];
@@ -320,12 +327,23 @@ int main(int argc, char **argv) {
         if (i == 0) {
             assert(view(ui.music.title) == u8"海岸线 / Blue Hour" && view(ui.music.artist) == u8"林雨");
             assert(view(ui.music.source) == u8"手机 · 网易云音乐");
+            musicPlaying = pixels(ui, Page::Music);
+            overviewPlaying = pixels(ui, Page::Overview);
             render("music", ui);
             render("overview", ui, Page::Overview);
             render("connections", ui, Page::Connections);
             assert(receive(r, raw, PhoneMusic, now, beat) == "DUPLICATE");
         }
-        if (i == 2) render("paused", ui);
+        if (i == 1) {
+            assert(pixels(ui, Page::Music) == musicPlaying);
+            assert(pixels(ui, Page::Overview) == overviewPlaying);
+        }
+        if (i == 2) {
+            assert(pixels(ui, Page::Music) != musicPlaying);
+            assert(pixels(ui, Page::Overview) != overviewPlaying);
+            render("paused", ui);
+            std::cout << "PASS Android fixture packets: 35 s heartbeat changes no pixels, pause changes both pages\n";
+        }
         if (i == 3) {
             assert(view(ui.music.title) == u8"日本語 · L’été" && view(ui.music.artist) == u8"—");
             render("no-artist", ui);

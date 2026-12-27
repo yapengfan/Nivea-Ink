@@ -102,7 +102,7 @@ void musicHeartbeatTests() {
     push(ComputerMusic, "15:00:00", 0, false);
     push(ComputerMusic, "15:00:35", 35, true);
     push(ComputerMusic, "15:01:05", 65, true);
-    assert(strstr(projection.music, "15:01") && strstr(projection.overview, "Music live"));
+    assert(!ui.notices.music && strstr(projection.music, "15:01") && strstr(projection.overview, "Music live"));
     push(PhoneMusic, "15:01:06", 66, false);
     push(PhoneMusic, "15:01:09", 69, true);
     push(ComputerMusic, "15:01:10", 70, false); // Same content but newest source changes.
@@ -110,8 +110,11 @@ void musicHeartbeatTests() {
     push(ComputerMusic, "15:02:12", 132, false, true, "new title"); // TTL crossed.
     push(ComputerMusic, "15:02:13", 133, false, false, "new title");
     assert(strstr(projection.overview, "Music cache"));
+    assert(ui.notices.music && !strcmp(ui.notices.music, u8"缓存"));
     push(ComputerMusic, "15:02:14", 134, false, true, "new title");
-    assert(strstr(projection.overview, "Music live"));
+    assert(!ui.notices.music && strstr(projection.overview, "Music live"));
+    projection.update(ui, receiver, epoch + 200000, false);
+    assert(ui.notices.music && !strcmp(ui.notices.music, u8"已过期"));
     std::cout << "PASS music heartbeat, details stamp, source tie-break, track, TTL and quality changes\n";
 }
 void quotaBatchTests() {
@@ -232,6 +235,7 @@ void weatherPolicyTests() {
         view.update(ui,reboot,now);
         assert(std::string(ui.weatherPlace.data,ui.weatherPlace.size)=="City A" && strstr(ui.weather,"18.4"));
         assert(reboot.quality(Weather,now)==Quality::Cached && strstr(ui.footer[int(Page::Today)],"cache"));
+        assert(ui.weatherStamp && strstr(ui.weatherStamp, u8"缓存"));
         CacheTests::save(path,b,compressed,1);
         assert(CacheTests::load(path,compressed,reboot,7,now,Weather,1));
         view.update(ui,reboot,now);
@@ -404,7 +408,7 @@ void newsTests() {
     Projection model;
     ProductData ui;
     model.update(ui, rx, at);
-    assert(ui.news.count == 20 && !ui.news.cached);
+    assert(ui.news.count == 20 && !ui.news.cached && !ui.news.status);
     assert(!strcmp(ui.news.rows[19].title.data, "Article 19"));
     assert(!strcmp(ui.news.rows[0].source.data, "Publisher") && !strcmp(ui.news.rows[0].category.data, "Science"));
     assert(!strcmp(ui.news.rows[0].summary.data, "Short abstract") && ui.news.rows[0].publishedAt);

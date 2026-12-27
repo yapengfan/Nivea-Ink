@@ -139,6 +139,15 @@ bool Projection::update(ProductData &ui, const Receiver &r, int64_t now, bool no
         ui.messages = messages;
     }
     auto selected = r.music(now);
+    const auto notice = [&](Slot s) -> const char * {
+        if (s == Count) return nullptr;
+        const auto state = r.quality(s, now);
+        return state == Quality::Stale ? u8"已过期" : state == Quality::Cached ? u8"缓存" : nullptr;
+    };
+    ui.notices.usage = notice(Usage);
+    ui.notices.feed = notice(Feed);
+    ui.notices.music = notice(selected);
+    ui.notices.github = notice(GitHub);
     ui.music = Music{};
     if (selected != Count) {
         auto &p = *r.entries[selected].packet;
@@ -190,7 +199,10 @@ bool Projection::update(ProductData &ui, const Receiver &r, int64_t now, bool no
                  values[3], values[4], values[5]);
         ui.weatherMetrics[0] = weatherMetrics[0];
         ui.weatherMetrics[1] = weatherMetrics[1];
-        status(weatherStamp, sizeof weatherStamp, r, Weather, now);
+        char observed[16];
+        beijingTimeMs(r.entries[Weather].at, observed);
+        const char *warn = notice(Weather);
+        std::snprintf(weatherStamp, sizeof weatherStamp, "%s %s", warn ? warn : u8"更新", observed);
         ui.weatherStamp = weatherStamp;
         if (packet.HasMember("forecast")) {
             for (const auto &day : packet["forecast"]["days"].GetArray()) {
@@ -290,7 +302,8 @@ bool Projection::update(ProductData &ui, const Receiver &r, int64_t now, bool no
     const char *const newsFaults[] = {nullptr, u8"网络连接失败", u8"Bridge 不可用",
                                      u8"Bridge 尚未提供新闻", u8"新闻数据异常"};
     const auto *fault = newsFaults[int(r.newsFault)];
-    ui.news.status = fault ? fault : newsStates[int(r.newsState)];
+    ui.news.status = fault ? fault :
+        (r.newsState == NewsState::Ready && ui.news.count ? nullptr : newsStates[int(r.newsState)]);
     const auto q = [&](Slot s) { return r.entries[s].packet ? label(r.quality(s, now)) : "no_data"; };
     snprintf(overview, sizeof overview, "Quota %s  Usage %s  Feed %s  Music %s", q(Quota), q(Usage),
              q(Feed), selected == Count ? "no_data" : q(selected));

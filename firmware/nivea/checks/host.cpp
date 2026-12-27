@@ -544,6 +544,24 @@ void pages(const char *folder) {
         n.open(Page(i));
         drawPage(c, n, d);
         auto original = mem;
+        // The current *section*, not list scroll or global page index, sets the dots.
+        const int first = i < 4 ? 0 : i < 8 ? 4 : 8, count = first == 8 ? 5 : 4;
+        const int start = 480 - 10 * (count - 1);
+        for (int dot = 0; dot < count; ++dot) {
+            int cx = start + dot * 20;
+            assert(c.sample(cx, 517) == (first + dot == i ? 0 : 15));
+            assert(c.sample(cx + 4, 517) <= 3);
+        }
+        for (int y = 496; y < Canvas::Height; ++y)
+            for (int x = 0; x < Canvas::Width; ++x)
+                if (y < 512 || y > 522 || x < start - 5 || x > start + (count - 1) * 20 + 5)
+                    assert(c.sample(x, y) == 15);
+        auto previous = d.footer[i];
+        d.footer[i] = "live / updated 12-07 15:01 UTC+8";
+        std::fill(mem.begin(), mem.end(), 255);
+        drawPage(c, n, d);
+        assert(original == mem); // A heartbeat alone cannot dirty the footer.
+        d.footer[i] = previous;
         for (auto reading : {Battery::estimate(4200), Battery::estimate(4050), Battery::estimate(3700),
                              Battery::estimate(3450), Battery::estimate(3200), Battery::Reading{}}) {
             auto before = mem;
@@ -575,6 +593,7 @@ void pages(const char *folder) {
         hashes.push_back(hash);
         if (folder) saveFrame(std::string(folder) + "/" + std::to_string(i) + ".pgm", mem.data());
     }
+    std::puts("PASS 13 section footers (4/4/5), hollow/filled centers, no live timestamp pixels");
     n.open(Page::Hardware);
     for (int row = 0; row < 7; ++row) assert(interact(n, {GestureKind::Up, 0, 0}, d));
     d.battery = Battery::estimate(3700);
@@ -636,7 +655,7 @@ void pages(const char *folder) {
     d.weatherPlace = u8"兰州附近";
     d.weatherMetrics[0] = u8"体感 17 ℃   湿度 56%   风速 8 km/h";
     d.weatherMetrics[1] = u8"降水 5%   最高 19 ℃   最低 6 ℃";
-    d.weatherStamp = "live / updated 09:00 UTC+8";
+    d.weatherStamp = u8"更新 12-02 09:00";
     d.forecastCount = 5;
     d.forecast[0] = {"12-03", "clear", u8"晴", u8"18 / 6 ℃", u8"降水 0%"};
     d.forecast[1] = {"12-04", "partly_cloudy", u8"少云", u8"17 / 8 ℃", u8"降水 5%"};
@@ -660,6 +679,7 @@ void pages(const char *folder) {
         d.usage.daily[i].tokens = i == 2 ? -1 : i == 3 ? 0 : (i % 3 + 1) * 1000;
     }
     d.quotaQuality = "stale";
+    d.notices.feed = u8"已过期";
     d.quotaStamp = "12-02 09:30";
     d.footer[int(Page::Overview)] = "Quota stale  Usage no_data  Feed stale  Music live";
     d.footer[int(Page::Feed)] = "stale / updated 12-02 09:30 UTC+8";
@@ -710,6 +730,7 @@ void pages(const char *folder) {
         ProductData preview = d;
         preview.usage.fiveHour = 74;
         preview.quotaQuality = "live";
+        preview.notices.usage = u8"缓存";
         preview.quotaStamp = "12-02 21:27";
         preview.footer[int(Page::Overview)] = "Quota live  Usage cache  Feed stale  Music live";
         preview.nextReset = {23 * 60 + 45, 138, false};
@@ -735,6 +756,12 @@ void pages(const char *folder) {
         std::fill(mem.begin(), mem.end(), 255);
         drawPage(c, n, preview);
         saveFrame(std::string(folder) + "/overview-design-fixture.pgm", mem.data());
+        const auto withWarnings = mem;
+        preview.notices = {};
+        std::fill(mem.begin(), mem.end(), 255);
+        drawPage(c, n, preview);
+        assert(withWarnings != mem);
+        saveFrame(std::string(folder) + "/overview-clean-live.pgm", mem.data());
     }
     {
         ProductData preview = d;
@@ -751,6 +778,12 @@ void pages(const char *folder) {
         const auto live = mem;
         if (folder)
             saveFrame(std::string(folder) + "/music-poster.pgm", mem.data());
+        preview.notices.music = u8"缓存";
+        render();
+        assert(mem != live);
+        assert(std::equal(mem.begin() + 125 * 480, mem.end(), live.begin() + 125 * 480));
+        if (folder) saveFrame(std::string(folder) + "/music-cached.pgm", mem.data());
+        preview.notices.music = nullptr;
         preview.music.source = "Spotify";
         render();
         assert(mem == live);
@@ -792,7 +825,7 @@ void pages(const char *folder) {
         preview.weather = u8"-2.4 ℃";
         preview.weatherMetrics[0] = u8"体感 -6 ℃   湿度 79%   风速 7 km/h";
         preview.weatherMetrics[1] = u8"降水 88%   最高 -2 ℃   最低 -4 ℃";
-        preview.weatherStamp = "live / updated 12-07 13:00 UTC+8";
+        preview.weatherStamp = u8"更新 12-07 13:00";
         preview.footer[int(Page::Today)] = "Calendar live    Weather live";
         preview.agenda = u8"暂无日程";
         preview.nextAgenda = {};
@@ -873,7 +906,7 @@ void posterPages(const char *folder) {
     d.github = {"ink-lab", "ready", repos, 4, 4, 175, 21, false};
     d.githubCache = "SPIFFS";
     d.footer[int(Page::GitHub)] = "GitHub REST / live / Snapshot 12-07 14:25 UTC+8";
-    d.news = {stories, 5, u8"新闻已同步", "12-07 14:26", false};
+    d.news = {stories, 5, nullptr, "12-07 14:26", false};
     d.touchReady = d.busReady = d.localRefresh = d.fsMounted = d.memorySampled = true;
     d.wifi = "Offline";
     d.bridge = "Paired";
@@ -906,6 +939,13 @@ void posterPages(const char *folder) {
                       Page::Hardware, Page::Display, Page::Maintenance}) {
         n.open(page);
         render(std::to_string(int(page)));
+        if (page == Page::GitHub) {
+            const auto live = frame;
+            d.notices.github = u8"缓存";
+            render("github-cached");
+            assert(live != frame);
+            d.notices.github = nullptr;
+        }
         if (page == Page::Feed || page == Page::GitHub || page == Page::Maintenance) {
             const Box hit = page == Page::Maintenance ? Layout::logButton :
                             Layout::span(0, 8, Layout::ListY, Layout::ListRow);
