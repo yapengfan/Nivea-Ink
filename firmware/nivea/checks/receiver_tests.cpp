@@ -554,7 +554,7 @@ int main(int argc, char **argv) {
             case Quota:
                 visible = ui.quotaStamp != nullptr;
                 if (liveReset) {
-                    const auto &reset = data["fiveHour"]["resetAt"];
+                    const auto &reset = data[ui.nextReset.weeklyOnly ? "weekly" : "fiveHour"]["resetAt"];
                     if (!reset.IsString()) return 1;
                     const auto target = timestampMs(reset.GetString());
                     char local[16], expected[8];

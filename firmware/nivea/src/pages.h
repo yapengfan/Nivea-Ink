@@ -21,6 +21,8 @@ struct ResetReading {
     int localMinute = -1; // Minute of day in UTC+8. -1 means unavailable.
     int64_t remainingMinutes = -1; // Zero is due; positive values round up.
     bool cached = false;
+    bool weeklyOnly = false; // A missing five-hour window, not a zero balance.
+    int32_t localDay = 0;    // UTC+8 day number for a valid weekly reset.
 };
 struct Message {
     Text task, status, summary, detail;
