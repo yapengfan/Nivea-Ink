@@ -17,12 +17,13 @@ Start here if you want to **use** Nivea Ink. Developer and maintainer material i
 
 ## Download status
 
-The public package below predates the V0.48 source baseline. Use the [automatic PM build](../firmware/auto-pm/README.md) for the current firmware.
+The public package below predates the V0.49 source baseline. Use the [automatic PM build](../firmware/auto-pm/README.md) for the current firmware.
 
 [Nivea Ink V0.45](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45) provides the source snapshot, Windows BLE Bridge ZIP and SHA-256 manifest. The validated H716 BIN contains local build paths and is archived privately. [Build instructions](BUILD_FROM_SOURCE.md) and [release identities](RELEASES.md) describe the application image.
 
 ## Project status
 
+- [V0.49](baselines/Nivea-Ink-Project-Baseline-v0.49.md) covers all 13 pages, wraparound navigation and the [Android music companion](../android/README.md). See [acceptance and rollback](verification/UI-NAV-ANDROID-V0.49.md).
 - [V0.48](baselines/Nivea-Ink-Project-Baseline-v0.48.md) tracks H716 `74e6ef9` on `main` at `16265f3`. Windows BLE Bridge 0.1.14 retains the GitHub startup retry change from `c144b2f`.
 - [POWER-RECOVERY-02](verification/POWER-RECOVERY-02.md) caps the low-voltage recheck interval at five minutes. Recovery after actual depletion is pending. The direct rollback target is [V0.47](baselines/Nivea-Ink-Project-Baseline-v0.47.md) firmware `8bde784`.
 - [Low-voltage recovery checks](verification/POWER-RECOVERY-01.md) cover the V0.47 controlled sleep and restart checks. The rollback target for POWER-RECOVERY-01 is [V0.46](baselines/Nivea-Ink-Project-Baseline-v0.46.md) firmware `bf83984`.

@@ -44,7 +44,7 @@ The current public schema defines:
 | `codex.quota` | Quota window, reset time and usage state |
 | `codex.usage` | Account usage, today, recent days and totals |
 | `codex.feed` | Recent local Codex session events |
-| `music.current` | Windows media/session state and track |
+| `music.current` | Windows or Android media session state and track (`computer` or `phone`) |
 | `weather.current` | Current weather and optional five-day forecast |
 | `calendar.today` | Today's events and next item |
 | `github.repositories` | Public repository list, activity, commit/release metadata |

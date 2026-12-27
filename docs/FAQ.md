@@ -14,7 +14,7 @@ No. The Windows PC owns the internet connection and collects data. The H716 rece
 
 ## Does it work without a phone?
 
-Yes. The normal setup is H716 + Windows PC. A phone is not part of the validated data path.
+Yes. The normal setup is H716 + Windows PC. An [Android phone](../android/README.md) can also send music directly while the computer is disconnected.
 
 ## Can I use a Mac or Linux PC?
 

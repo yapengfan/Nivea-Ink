@@ -7,7 +7,7 @@ Nivea Ink displays data collected by the Windows Bridge. The H716 never calls th
 | Codex quota | Codex account data via the Bridge | Quota window, reset time, usage |
 | Codex usage | Account usage and local observation evidence | Today, recent days, totals |
 | Codex feed | Local Codex session activity | Recent task events/status |
-| Music | Windows GSMTC media session | Track, artist, playback state, source |
+| Music | Windows GSMTC or Android MediaSession | Track, artist, playback state, source |
 | Weather | Windows location + Open-Meteo | Current conditions and five-day forecast |
 | News | Public RSS/RDF/Atom feeds | Headlines, summaries, source and time |
 | Calendar | Local ICS file | Today's agenda, 42-day month grid, selected-date events |
@@ -49,6 +49,8 @@ The Bridge reads Codex account/usage data and local Codex session activity. Inst
 - Never share Codex account tokens, session files or another user's Codex home.
 
 ## Music
+
+The [optional Android app](../android/README.md) sends phone music directly over encrypted BLE. Stop mobile sync to let Windows reconnect.
 
 Windows GSMTC exposes the current media session. There is no separate music account or API key. If nothing is playing, the device shows the stopped/no-track state; that is not necessarily a Bridge failure.
 

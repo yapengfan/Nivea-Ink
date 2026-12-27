@@ -1,5 +1,20 @@
 # 发布件与交付身份索引
 
+## V0.49 · 2026-12-27 · 13 页视觉、循环导航与手机音乐直连
+
+[集成代码 de5029b](https://github.com/yapengfan/Nivea-Ink/commit/de5029b5666942df2e68ee0f87c2231dfc31fca3) · [完整基线](baselines/Nivea-Ink-Project-Baseline-v0.49.md) · [实机验收与回退](verification/UI-NAV-ANDROID-V0.49.md) · [Android 说明](../android/README.md)
+
+H716 已部署 `1df4f14`，包含 `15d06b7` 的八页排版更新。Android `e8a4186` 已在 Galaxy S23 Ultra 上试用。Windows Bridge 0.1.14 沿用原部署。下列为原始交付件的身份清单，试用包、镜像、设备备份和原始日志仅在本机归档。本次不另建公开二进制 Release。
+
+| 本地归档文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `H716-NAV-LOOP-01.bin` | 5,839,472 | `fc7721b2bc169ce27cadc8e4b33dff62097c37fd3462424b952789cfbba95d75` |
+| `Nivea-Ink-Android-Music-01.apk` | 69,444 | `2366da5bb808f9ca050fed650f8d5405078e683f8927b38e4f9c99e2a9ff1520` |
+| `H716-UI-BEAUTY-06.bin` | 5,839,408 | `eb2305eaf26c899a78932752ebb6225f7f640755f90fdc9fb4fcf335c2b8feeb` |
+| `H716-NAV-LOOP-01-source.zip` | 24,719,091 | `ac8100ed33ad6a6759de4641eb45dafb1e2458a94a58a31946ac8b7bc86c8454` |
+| `H716-UI-BEAUTY-06-source.zip` | 24,718,605 | `f43244aec453328f808193b9fe85ef8be19fa93c4d6b2b3511c209d686ac8728` |
+| `Android-Music-01-source.zip` | 82,020 | `27e727b53cbfb7e65ec45dbfb21c2e10b4173ac4da54bd72517040a1f1b0a44d` |
+
 ## V0.48 · 2026-12-26 · 低电保护复检间隔
 
 [代码合并点 16265f3](https://github.com/yapengfan/Nivea-Ink/commit/16265f34dce17fa7e4b31e6b72cdc54c324534e4) · [完整基线](baselines/Nivea-Ink-Project-Baseline-v0.48.md) · [验收范围与回退](verification/POWER-RECOVERY-02.md)

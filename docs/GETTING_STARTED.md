@@ -125,7 +125,7 @@ Do not run the foreground launcher and the background task at the same time. Onl
 ## 6. First data
 
 - The H716 starts on the boot/Overview page and updates after the first BLE sync.
-- Open the H716 pages with touch/swipe.
+- Swipe left for the next page or right for the previous page. Each section wraps at both ends. Briefly press GPIO21 to change sections.
 - Check the Bridge logs if a module stays empty:
 
 ```text

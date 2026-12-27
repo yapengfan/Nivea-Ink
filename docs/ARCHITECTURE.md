@@ -37,6 +37,7 @@ The PC performs all internet and account access. The H716 does not need Wi-Fi, a
 | --- | --- |
 | `bridge/Bridge/bridge.py` | HTTP diagnostic server, Store, collectors, V1.0 packet validation, transport selection |
 | `bridge/Bridge/sources.py` | Windows GSMTC music session |
+| `android/app/` | Direct encrypted music sender when Windows releases the BLE connection |
 | `bridge/Bridge/weather.py` | Windows location + Open-Meteo weather and cache |
 | `bridge/Bridge/news_source.py` | RSS/RDF/Atom collection, validation and cache |
 | `bridge/Bridge/calendar_source.py` | Local ICS calendar today/range data |
