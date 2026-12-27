@@ -1624,7 +1624,13 @@ void uiTypography() {
     std::puts("PASS Open Sans French coverage, tabular digits, CJK fallback and clipped titles");
 }
 
+#include "overview_quota_tests.h"
+
 int main(int argc, char **argv) {
+    if (argc == 3 && !strcmp(argv[1], "--overview-quota")) {
+        overviewQuotaTests(argv[2]);
+        return 0;
+    }
     if (argc == 4 && !strcmp(argv[1], "--news-check")) {
         navigation();
         newsPage(argv[2], argv[3]);

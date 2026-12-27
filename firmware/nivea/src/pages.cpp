@@ -324,41 +324,59 @@ void chart(Canvas &c, Box b, const Usage &usage) {
 }
 void resetPanel(Canvas &c, Box b, const ResetReading &reset) {
     const int split = 144;
-    overviewCaption(c, {b.x, b.y, split, 21}, "NEXT RESET");
+    overviewCaption(c, {b.x, b.y, split, 21}, reset.weeklyOnly ? "WEEKLY RESET" : "NEXT RESET");
     overviewCaption(c, {b.x + split, b.y, b.w - split, 21}, "RESETS IN");
     char local[12] = "--:--", remaining[32] = "--";
     if (reset.localMinute >= 0) {
         std::snprintf(local, sizeof local, "%02d:%02d", reset.localMinute / 60, reset.localMinute % 60);
         if (reset.remainingMinutes == 0)
             std::snprintf(remaining, sizeof remaining, "RESET DUE");
+        else if (reset.weeklyOnly && reset.remainingMinutes >= 1440)
+            std::snprintf(remaining, sizeof remaining, "%lldD %02lldH %02lldM",
+                          (long long)(reset.remainingMinutes / 1440),
+                          (long long)(reset.remainingMinutes / 60 % 24), (long long)(reset.remainingMinutes % 60));
         else
             std::snprintf(remaining, sizeof remaining, "%02lldH %02lldM",
                           (long long)(reset.remainingMinutes / 60), (long long)(reset.remainingMinutes % 60));
     }
     uiNumber(c, {b.x, b.y + 22, split, 32}, local, 26);
-    uiNumber(c, {b.x + split, b.y + 22, b.w - split, 32}, remaining, 22);
+    const int size = reset.weeklyOnly && reset.remainingMinutes >= 1440 ? 20 : 22;
+    uiNumber(c, {b.x + split, b.y + 22, b.w - split, 32}, remaining, size);
     const char *status = reset.localMinute < 0 ? "UNAVAILABLE" : reset.cached ? "UTC+8 / CACHED" : "UTC+8";
+    char date[24];
+    Gregorian::Date day{};
+    if (reset.weeklyOnly && reset.localMinute >= 0 && Gregorian::fromDayNumber(reset.localDay, day)) {
+        std::snprintf(date, sizeof date, "%02d-%02d  UTC+8", day.month, day.day);
+        status = date; // Cached and stale readings stay labelled beside the sample time.
+    }
     overviewCaption(c, {b.x, b.y + 53, split, 20}, status);
     if (reset.remainingMinutes == 0)
-        overviewCaption(c, {b.x + split, b.y + 53, b.w - split, 20}, "WAITING FOR SYNC");
+        overviewCaption(c, {b.x + split, b.y + 53, b.w - split, 20}, "AWAITING SYNC");
 }
 void overview(Canvas &c, const ProductData &d) {
     const auto &u = d.usage;
     constexpr int usageX = 300, usageRight = 470;
-    overviewCaption(c, {32, 141, 205, 23}, u8"5 小时额度剩余");
-    percentage(c, {32, 166, 205, 70}, u.fiveHour, true);
-    overviewCaption(c, {32, 249, 205, 23}, u8"每周额度剩余");
-    percentage(c, {32, 271, 205, 41}, u.weekly, false);
+    const bool weekly = d.nextReset.weeklyOnly;
+    if (weekly) {
+        overviewCaption(c, {32, 141, 205, 23}, u8"每周额度剩余");
+        percentage(c, {32, 179, 205, 70}, u.weekly, true);
+    } else {
+        overviewCaption(c, {32, 141, 205, 23}, u8"5 小时额度剩余");
+        percentage(c, {32, 166, 205, 70}, u.fiveHour, true);
+        overviewCaption(c, {32, 249, 205, 23}, u8"每周额度剩余");
+        percentage(c, {32, 271, 205, 41}, u.weekly, false);
+    }
+    const int stampY = weekly ? 298 : 341;
     if (u.weekly >= 0 && u.weekly <= 100) {
-        constexpr Box bar{32, 326, 205, 5};
+        const Box bar{32, stampY - 15, 205, 5};
         c.fill(bar, 12);
         c.fill({bar.x, bar.y, int(bar.w * u.weekly / 100), bar.h}, 3);
     }
     if (d.quotaStamp) {
         const auto *source = d.quotaQuality && !std::strcmp(d.quotaQuality, "cache") ? u8"缓存" :
             d.quotaQuality && !std::strcmp(d.quotaQuality, "stale") ? u8"已过期" : u8"更新";
-        overviewCaption(c, {32, 341, 63, 20}, source);
-        uiNumber(c, {102, 341, 135, 20}, d.quotaStamp, 16);
+        overviewCaption(c, {32, stampY, 63, 20}, source);
+        uiNumber(c, {102, stampY, 135, 20}, d.quotaStamp, 16);
     }
     c.text({usageX, 140, 240, 24}, u8"CODEX 用量 / TOKEN", uiType(18, true));
     if (d.notices.usage)
@@ -373,7 +391,7 @@ void overview(Canvas &c, const ProductData &d) {
     drawOverviewPortrait(c, d);
     c.fill({32, 403, 896, 1}, 10);
     drawResetUpdate(c, d);
-    LocalRefresh::monochrome(c, {96, 341, 144, 20});
+    LocalRefresh::monochrome(c, {96, stampY, 144, 20});
     annotatedCaption(c, {32, 413, 342, 21}, u8"最新 Codex 消息", d.notices.feed);
     value(c, {32, 436, 342, 34},
           d.messageCount ? d.messages[0].summary : Text(u8"暂无消息"), 20);

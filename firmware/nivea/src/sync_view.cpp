@@ -48,13 +48,24 @@ bool Projection::updateReset(ProductData &ui, const Receiver &r, int64_t now, bo
     ResetReading reading;
     const auto &entry = r.entries[Quota];
     const auto quality = r.quality(Quota, now);
-    if (entry.packet && now != UnknownTime && entry.at <= now + 120000 &&
+    const auto *quota = data(r, Quota);
+    if (quota) {
+        const auto &five = (*quota)["fiveHour"];
+        // V1 keeps both window objects. A null reset alone does not remove a window.
+        reading.weeklyOnly = five["remainingPercent"].IsNull() && five["resetAt"].IsNull() &&
+                             (*quota)["weekly"]["remainingPercent"].IsNumber();
+    }
+    if (quota && now != UnknownTime && entry.at <= now + 120000 &&
         (quality == Quality::Live || quality == Quality::Cached)) {
-        const auto &reset = (*entry.packet)["data"]["fiveHour"]["resetAt"];
+        const auto &reset = (*quota)[reading.weeklyOnly ? "weekly" : "fiveHour"]["resetAt"];
         if (reset.IsString()) {
             const int64_t target = timestampMs(reset.GetString());
             if (target != UnknownTime) {
-                reading.localMinute = int(((target % Day + Day + 8 * 3600000LL) % Day) / 60000);
+                const auto local = target + 8 * 3600000LL;
+                const auto timeOfDay = (local % Day + Day) % Day;
+                reading.localMinute = int(timeOfDay / 60000);
+                if (reading.weeklyOnly)
+                    reading.localDay = int32_t((local - timeOfDay) / Day);
                 reading.remainingMinutes = target > now ? (target - now + 59999) / 60000 : 0;
                 reading.cached = quality == Quality::Cached;
             }
@@ -62,7 +73,8 @@ bool Projection::updateReset(ProductData &ui, const Receiver &r, int64_t now, bo
     }
     const auto &old = ui.nextReset;
     if (old.localMinute != reading.localMinute || old.remainingMinutes != reading.remainingMinutes ||
-        old.cached != reading.cached) {
+        old.cached != reading.cached || old.weeklyOnly != reading.weeklyOnly ||
+        old.localDay != reading.localDay) {
         ui.nextReset = reading;
         if (notify)
             ui.changed(Page::Overview, RefreshSource::QuotaReset);
