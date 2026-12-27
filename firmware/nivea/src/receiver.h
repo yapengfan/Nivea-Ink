@@ -45,7 +45,7 @@ inline NewsFault newsHttpFault(int status, bool wifi) {
     return NewsFault::Bridge;
 }
 inline bool bridgeSlot(Slot slot) { return slot <= Calendar || slot == GitHub || slot == News; }
-enum class Origin { Bridge, Local, Cache };
+enum class Origin { Bridge, Local, Cache, Phone };
 enum class Quality { Empty, Live, Cached, Stale };
 const char *label(Quality);
 

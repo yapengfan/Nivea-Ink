@@ -25,8 +25,13 @@ public final class MainActivity extends Activity {
     private static final int NEARBY = 10, NOTICES = 11;
     private BluetoothAdapter adapter;
     private DevicePicker picker;
-    private TextView state, track, artist, result, note;
-    private Button nearby, access, target, action;
+    private TextView result, count, target;
+    private boolean compact;
+    private Button action;
+    private SourceEditor editor;
+    private InkMark link;
+    private final java.util.EnumMap<Source,TextView> summaries = new java.util.EnumMap<>(Source.class);
+    private final java.util.EnumMap<Source,TextView> badges = new java.util.EnumMap<>(Source.class);
     private String message = "";
     private boolean starting;
     private final Runnable refresh = () -> { starting = false; message = ""; render(); };
@@ -58,30 +63,67 @@ public final class MainActivity extends Activity {
                 : new LinearLayout.LayoutParams(-1, -2));
         return v;
     }
-    private Button button(LinearLayout box, boolean primary, Runnable run) {
+    private Button button(LinearLayout box, Runnable run) {
         Button b = new Button(this);
         b.setStateListAnimator(null);
         b.setElevation(0);
         b.setAllCaps(false);
-        b.setTextSize(primary ? 17 : 15);
-        b.setTextColor(primary ? Color.WHITE : INK);
+        b.setTextSize(17);
+        b.setTextColor(Color.WHITE);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setMinHeight(dp(primary ? 56 : 48));
-        b.setGravity(primary ? Gravity.CENTER : Gravity.END | Gravity.CENTER_VERTICAL);
+        b.setMinHeight(dp(56));
+        b.setGravity(Gravity.CENTER);
         b.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(
-                primary ? 0x33ffffff : 0x16000000), new ColorDrawable(primary ? INK : Color.WHITE), null));
-        b.setPadding(dp(6), dp(9), dp(primary ? 6 : 0), dp(9));
+                0x33ffffff), new ColorDrawable(INK), null));
+        b.setPadding(dp(6), dp(9), dp(6), dp(9));
         b.setOnClickListener(v -> run.run());
-        box.addView(b, primary ? new LinearLayout.LayoutParams(-1, -2)
-                : new LinearLayout.LayoutParams(0, -2, 1.25f));
+        box.addView(b, -1, -2);
         return b;
     }
-    private Button row(LinearLayout parent, String title, Runnable run) {
-        LinearLayout line = strip(parent, 3, 3);
-        label(line, title, 16, INK, false);
-        Button b = button(line, false, run);
-        rule(parent, RULE);
-        return b;
+    private void tap(View item, Runnable r) {
+        item.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x16000000),
+                new ColorDrawable(Color.WHITE),null));
+        item.setOnClickListener(v->r.run());
+        item.setMinimumHeight(dp(48));
+        item.setFocusable(true);
+    }
+
+    private TextView fit(TextView v) {
+        v.setLayoutParams(new LinearLayout.LayoutParams(-2,-2));
+        return v;
+    }
+
+    private void source(LinearLayout parent,Source s) {
+        LinearLayout row=strip(parent,12,12);
+        row.addView(new InkMark(this,s),dp(24),dp(24));
+        LinearLayout copy=new LinearLayout(this);
+        copy.setOrientation(LinearLayout.VERTICAL);
+        copy.setPadding(dp(16),0,dp(12),0);
+        row.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
+        label(copy,s.title,17,INK,true);
+        TextView summary=label(copy,"",14,SECONDARY,false);
+        summary.setPadding(0,dp(4),0,0);
+        summary.setMaxLines(2);
+        summary.setEllipsize(TextUtils.TruncateAt.END);
+        summaries.put(s,summary);
+        TextView badge=compact ? label(copy,"",13,INK,true) : fit(label(row,"",14,INK,true));
+        badge.setGravity(compact ? Gravity.START : Gravity.END);
+        if (compact) badge.setPadding(0,dp(4),0,0);
+        badges.put(s,badge);
+        View arrow=new View(this) {
+            final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(Canvas canvas) {
+                paint.setColor(SECONDARY);
+                paint.setStrokeWidth(Math.max(1,dp(1)*1.4f));
+                float x=getWidth()-dp(7),y=getHeight()*.5f;
+                canvas.drawLine(x,y-dp(5),x+dp(5),y,paint);
+                canvas.drawLine(x+dp(5),y,x,y+dp(5),paint);
+            }
+        };
+        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        row.addView(arrow,dp(20),dp(20));
+        tap(row,()->{ if (!starting) editor.open(s); });
+        rule(parent,RULE);
     }
 
     @Override public void onCreate(Bundle saved) {
@@ -109,45 +151,41 @@ public final class MainActivity extends Activity {
                 box.setLayoutParams(params);
             }
         });
+        // In narrow windows give large text a full-width line. Hide secondary
+        // decoration before allowing the wordmark or receipts to collide.
+        android.content.res.Configuration conf = getResources().getConfiguration();
+        compact = conf.screenWidthDp < 360 || conf.fontScale > 1.40f;
         LinearLayout top = strip(box, 0, 13);
-        label(top, "NIVEA INK", 16, INK, true).setLetterSpacing(.19f);
+        fit(label(top, "NIVEA INK", 16, INK, true)).setLetterSpacing(.19f);
         TextView platform = label(top, "ANDROID", 13, SECONDARY, true);
         platform.setLetterSpacing(.14f);
         platform.setGravity(Gravity.END);
+        if (compact) platform.setVisibility(View.GONE);
         rule(box, INK);
-        label(box, "音乐直连", 32, INK, true).setPadding(0, dp(23), 0, 0);
-        label(box, "手机播放，墨水屏显示。", 16, SECONDARY, false)
-                .setPadding(0, dp(6), 0, 0);
-
-        LinearLayout media = strip(box, 26, 26);
-        int size = dp(getResources().getConfiguration().screenWidthDp < 360 ? 84 : 108);
-        media.addView(new Disc(this), size, size);
-        LinearLayout details = new LinearLayout(this);
-        details.setOrientation(LinearLayout.VERTICAL);
-        details.setPadding(dp(20), 0, 0, 0);
-        media.addView(details, new LinearLayout.LayoutParams(0, -2, 1));
-        state = label(details, "", 13, SECONDARY, true);
-        state.setLetterSpacing(.12f);
-        track = label(details, "", 23, INK, true);
-        track.setPadding(0, dp(5), 0, dp(4));
-        track.setMaxLines(2);
-        track.setEllipsize(TextUtils.TruncateAt.END);
-        artist = label(details, "", 15, SECONDARY, false);
-        artist.setMaxLines(2);
-        artist.setEllipsize(TextUtils.TruncateAt.END);
-
-        rule(box, INK);
-        nearby = row(box, "附近的设备", this::requestRadio);
-        access = row(box, "通知使用权", this::requestListener);
-        target = row(box, "墨水屏", this::choose);
-        result = label(box, "", 15, INK, false);
-        result.setPadding(0, dp(18), 0, dp(18));
+        editor=new SourceEditor(this,()->{ message=""; render(); });
+        LinearLayout headline=strip(box,20,8);
+        label(headline,"数据直连",32,INK,true);
+        link=new InkMark(this);
+        headline.addView(link,dp(96),dp(48));
+        if (compact && conf.fontScale > 1.30f) link.setVisibility(View.GONE);
+        result=label(box,"",15,SECONDARY,false);
         result.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        action = button(box, true, this::primary);
-        note = label(box, "", 14, SECONDARY, false);
-        note.setPadding(0, dp(16), 0, dp(8));
-        label(box, "同步曲名、歌手、播放器和播放状态。只读取媒体会话，不读取通知正文，不传输音频。", 14, SECONDARY, false);
+        result.setPadding(0,0,0,dp(16));
+        action=button(box,this::primary);
+        target=label(box,"",15,INK,true);
+        target.setGravity(Gravity.CENTER_VERTICAL|Gravity.END);
+        tap(target,this::choose);
+        LinearLayout group=strip(box,20,12);
+        label(group,"数据来源",19,INK,true);
+        count=fit(label(group,"",14,SECONDARY,false));
+        rule(box,INK);
+        for (Source s:Source.values()) if (s!=Source.RANGE) source(box,s);
         setContentView(scroll);
+    }
+
+    @Override protected void onActivityResult(int request,int result,Intent data) {
+        super.onActivityResult(request,result,data);
+        editor.document(request,result,data);
     }
 
     @Override protected void onResume() {
@@ -167,6 +205,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         picker.close();
+        editor.close();
         super.onDestroy();
     }
 
@@ -190,53 +229,56 @@ public final class MainActivity extends Activity {
         boolean allowed = radioAllowed(), accessOk = MusicService.canListen(this);
         boolean on = allowed && adapter != null && adapter.isEnabled();
         boolean selected = on && paired();
-        MusicPacket.Track t = MusicService.visible;
-        if (running && t != null) {
-            state.setText(t.playing() ? "PLAYING" : "PAUSED");
-            track.setText(t.title);
-            artist.setText(t.artist + "  /  " + t.provider);
-        } else {
-            state.setText(running ? "STANDBY" : "MUSIC");
-            track.setText(running ? "等待播放" : "尚未同步");
-            artist.setText(running ? "打开音乐播放器" : "Android → H716");
+        Selection cfg=new Selection(this);
+        boolean needsMedia=cfg.has(Source.MUSIC) && !accessOk;
+        link.connected(running && !MusicService.lastAck.isEmpty());
+        target.setVisibility(selected && !running ? View.VISIBLE : View.GONE);
+        target.setText(selected ? "更换设备" : "");
+        target.setEnabled(!busy && !running && on);
+        count.setText(running ? (compact ? "" : "最近回执") :
+                (compact ? "" : "已启用 ")+cfg.count()+" / "+summaries.size());
+        for (Source s : summaries.keySet()) {
+            String v=cfg.get(s);
+            TextView badge=badges.get(s);
+            boolean received=running && v!=null && !MusicService.receipt(s).isEmpty();
+            String stamp=received ? (compact?"最近回执  ":"")+MusicService.receipt(s).substring(0,5) : "";
+            badge.setText(v==null ? "" : running ? stamp : "已启用");
+            badge.setVisibility(badge.length()==0 ? View.GONE : View.VISIBLE);
+            badge.setFontFeatureSettings("tnum");
+            badge.setTypeface(Typeface.DEFAULT,v==null || running ? Typeface.NORMAL : Typeface.BOLD);
+            badge.setTextColor(v==null || running ? SECONDARY : INK);
+            TextView summary=summaries.get(s);
+            summary.setText(editor.summary(s,v));
+            ((View)summary.getParent().getParent()).setContentDescription(s.title+"，"
+                    +summary.getText()+"，"+(v==null?"设置":received?"最近回执 "+MusicService.receipt(s):"已启用"));
         }
-        nearby.setText(!allowed ? "去授权" : on ? "已允许" : "开启蓝牙");
-        nearby.setContentDescription("附近的设备，" + nearby.getText());
-        access.setText(accessOk ? "已允许" : "去授权");
-        access.setContentDescription("通知使用权，" + access.getText());
-        target.setText(selected ? DevicePicker.label(address()) + (running ? "" : "  更换") : "选择设备");
-        target.setContentDescription("墨水屏，" + target.getText());
-        nearby.setEnabled(!busy && !running && !on);
-        access.setEnabled(!busy && !running);
-        target.setEnabled(!busy && !running && adapter != null);
-
-        String next;
-        String help;
-        if (adapter == null) { next = "设备不支持蓝牙"; help = "需要支持低功耗蓝牙的 Android 手机。"; }
-        else if (!allowed) { next = "允许附近的设备"; help = "用蓝牙发现并连接你的 H716。"; }
-        else if (!on) { next = "开启蓝牙"; help = "开启蓝牙后即可选择墨水屏。"; }
-        else if (!accessOk) { next = "授权读取播放状态"; help = "请在系统通知使用权中允许「Nivea 音乐直连」。"; }
-        else if (!selected) { next = "查找 H716"; help = "确认电脑已断开 H716，选择你的设备并配对。"; }
-        else { next = "开始同步"; help = "播放音乐时自动连接已选的 H716。"; }
+        String next,help;
+        if (adapter==null) { next="设备不支持蓝牙"; help="仍可在下方预览来源。"; }
+        else if (cfg.empty()) { next="开始同步"; help="请先在下方启用一个来源。"; }
+        else if (!allowed) { next="允许附近的设备"; help="通过蓝牙连接 H716 墨水屏。"; }
+        else if (!on) { next="开启蓝牙"; help="蓝牙未开启"; }
+        else if (needsMedia) { next="授权读取播放状态"; help="请为「Nivea Ink 直连」开启通知使用权。"; }
+        else if (!selected) { next="查找 H716"; help="请先断开电脑与墨水屏的连接。"; }
+        else { next="开始同步"; help=DevicePicker.label(address())+" 已配对"; }
         String line = !message.isEmpty() ? message : running ? MusicService.info
-                : MusicService.info.isEmpty() || !selected ? help : MusicService.info;
-        if (running && !MusicService.lastAck.isEmpty()) {
-            if (line.equals(MusicService.CONFIRMED)) line += "  ·  " + MusicService.lastAck;
-            else line += "  ·  上次回执 " + MusicService.lastAck;
-        }
+                : MusicService.info.isEmpty() || !selected || needsMedia || cfg.empty() ? help : MusicService.info;
+        if (running && !MusicService.lastAck.isEmpty() && line.equals(MusicService.CONFIRMED))
+            line+="   "+MusicService.lastAck;
         result.setText(line);
         action.setText(running ? "停止同步" : picker.busy() ? "正在配对…" : starting ? "正在开启…" : next);
-        action.setEnabled(!busy && (running || adapter != null));
-        note.setText(running ? "停止同步会释放蓝牙，电脑可重新连接。"
-                : "H716 只连接一台设备。电脑关机后，手机可直接接手。");
+        action.setEnabled(!busy && (running || (adapter!=null && !cfg.empty())));
+        action.setAlpha(action.isEnabled()?1f:.56f);
     }
 
+    private boolean needsMedia() {
+        return new Selection(this).has(Source.MUSIC) && !MusicService.canListen(this);
+    }
     private void primary() {
         message = "";
         if (MusicService.enabled) {
             startService(new Intent(this, MusicService.class).setAction(MusicService.STOP));
         } else if (!radioAllowed() || !adapter.isEnabled()) requestRadio();
-        else if (!MusicService.canListen(this)) requestListener();
+        else if (needsMedia()) requestListener();
         else if (!paired()) choose();
         else if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS)
                 && !getPreferences(MODE_PRIVATE).getBoolean("asked", false)) {
@@ -245,7 +287,7 @@ public final class MainActivity extends Activity {
         } else begin();
     }
     private void begin() {
-        if (!paired() || !MusicService.canListen(this)) { render(); return; }
+        if (!paired() || needsMedia() || new Selection(this).empty()) { render(); return; }
         try {
             starting = true;
             startForegroundService(new Intent(this, MusicService.class));
@@ -280,6 +322,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+        if (editor.permission(request)) return;
         if (request == NOTICES) { begin(); return; }
         if (request == NEARBY && !radioAllowed()) {
             if (!shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT)
@@ -295,32 +338,5 @@ public final class MainActivity extends Activity {
         render();
     }
 
-    private static final class Disc extends View {
-        private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
-        Disc(Context context) {
-            super(context);
-            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        }
-        @Override protected void onDraw(Canvas canvas) {
-            float r = Math.min(getWidth(), getHeight()) / 2f;
-            canvas.translate(r, r);
-            ink.setStyle(Paint.Style.FILL);
-            ink.setColor(INK);
-            canvas.drawCircle(0, 0, r, ink);
-            ink.setStyle(Paint.Style.STROKE);
-            ink.setStrokeWidth(r * .009f);
-            ink.setColor(0xff505050);
-            for (int i = 0; i < 12; ++i) canvas.drawCircle(0, 0, r * (.43f + i * .048f), ink);
-            ink.setColor(0xffdedede);
-            ink.setStrokeWidth(r * .022f);
-            float d = r * .87f;
-            canvas.drawArc(-d, -d, d, d, 214, 23, false, ink);
-            canvas.drawArc(-d, -d, d, d, 34, 23, false, ink);
-            ink.setStyle(Paint.Style.FILL);
-            ink.setColor(Color.WHITE);
-            canvas.drawCircle(0, 0, r * .36f, ink);
-            ink.setColor(INK);
-            canvas.drawCircle(0, 0, r * .044f, ink);
-        }
-    }
+
 }

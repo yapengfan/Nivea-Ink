@@ -12,6 +12,7 @@ using Body = std::unique_ptr<char, FreeBody>;
 // The original bytes remain intact for cache CRC and later writes. The DOM
 // owns all strings; it never aliases the RX buffer or a stack allocator.
 struct BlePacket {
+    uint32_t generation = 0;
     Body bytes;
     size_t size = 0;
     std::unique_ptr<Doc> doc;

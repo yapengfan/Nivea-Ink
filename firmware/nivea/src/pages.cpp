@@ -271,6 +271,13 @@ void overviewCaption(Canvas &c, Box box, Text text, Align align = Align::Left) {
     style.ink = 6;
     c.text(box, text, style);
 }
+// Keep an exceptional condition next to the label it qualifies.
+void annotatedCaption(Canvas &c, Box box, const char *name, const char *notice) {
+    if (!notice) return overviewCaption(c, box, name);
+    char label[64];
+    std::snprintf(label, sizeof label, u8"%s · %s", name, notice);
+    overviewCaption(c, box, label);
+}
 TextStyle overviewNumbers(const Typeface &face) {
     auto style = uiType(face.em);
     style.face = &face;
@@ -347,10 +354,15 @@ void overview(Canvas &c, const ProductData &d) {
         c.fill(bar, 12);
         c.fill({bar.x, bar.y, int(bar.w * u.weekly / 100), bar.h}, 3);
     }
-    overviewCaption(c, {32, 341, 67, 20}, d.quotaQuality ? d.quotaQuality : "no_data");
-    if (d.quotaStamp)
-        overviewCaption(c, {102, 341, 135, 20}, d.quotaStamp);
-    c.text({usageX, 140, 323, 24}, u8"CODEX 用量 / TOKEN", uiType(18, true));
+    if (d.quotaStamp) {
+        const auto *source = d.quotaQuality && !std::strcmp(d.quotaQuality, "cache") ? u8"缓存" :
+            d.quotaQuality && !std::strcmp(d.quotaQuality, "stale") ? u8"已过期" : u8"更新";
+        overviewCaption(c, {32, 341, 63, 20}, source);
+        uiNumber(c, {102, 341, 135, 20}, d.quotaStamp, 16);
+    }
+    c.text({usageX, 140, 240, 24}, u8"CODEX 用量 / TOKEN", uiType(18, true));
+    if (d.notices.usage)
+        overviewCaption(c, {usageX + 212, 141, 108, 21}, d.notices.usage);
     overviewMetric(c, usageX, 174, u8"昨日", u.yesterday);
     const bool local = u.today < 0 && d.localTodayTokens >= 0;
     overviewMetric(c, usageRight, 174, local ? u8"今日 · 本机 / UTC" : u8"今日 / UTC",
@@ -362,11 +374,15 @@ void overview(Canvas &c, const ProductData &d) {
     c.fill({32, 403, 896, 1}, 10);
     drawResetUpdate(c, d);
     LocalRefresh::monochrome(c, {96, 341, 144, 20});
-    overviewCaption(c, {32, 413, 342, 21}, u8"最新 Codex 消息");
+    annotatedCaption(c, {32, 413, 342, 21}, u8"最新 Codex 消息", d.notices.feed);
     value(c, {32, 436, 342, 34},
           d.messageCount ? d.messages[0].summary : Text(u8"暂无消息"), 20);
-    overviewCaption(c, {391, 413, 248, 21}, u8"正在播放");
-    heading(c, {391, 436, 248, 34}, orText(d.music.title, u8"暂无音乐来源"), 20);
+    const auto *playback = d.music.playback ? d.music.playback : "";
+    const auto *songLabel = d.notices.music ? u8"音乐" :
+        !std::strcmp(playback, "playing") ? u8"正在播放" :
+        !std::strcmp(playback, "paused") ? u8"已暂停" : u8"音乐";
+    annotatedCaption(c, {391, 413, 248, 21}, songLabel, d.notices.music);
+    heading(c, {391, 436, 248, 34}, orText(d.music.title, u8"暂无播放"), 20);
 }
 constexpr Box DetailBody = span(0, 8, Top + 108, Bottom - Top - 108);
 TextStyle detailStyle() {
@@ -423,7 +439,6 @@ void feed(Canvas &c, const Navigation &n, const ProductData &d) {
     rule(c, span(0, 8, ListY, 1));
     if (!d.messages || !d.messageCount) {
         heading(c, span(2, 6, ListY + 54, 42), u8"暂无 Codex 消息", 28);
-        value(c, span(2, 6, ListY + 106, 34), u8"连接电脑后显示消息、进度及错误摘要", 19);
         return;
     }
     for (int i = 0; i < VisibleMessages && i + n.scroll < d.messageCount; ++i) {
@@ -656,7 +671,9 @@ void today(Canvas &c, const Navigation &n, const ProductData &d) {
         value(c, {32, 175, 262, 35}, u8"时钟不可用", 23);
     }
     if (d.weatherPlace) {
-        overviewCaption(c, {318, 135, 370, 22}, d.weatherPlace);
+        overviewCaption(c, {318, 135, d.weatherStamp ? 205 : 370, 22}, d.weatherPlace);
+        if (d.weatherStamp)
+            overviewCaption(c, {528, 135, 160, 22}, d.weatherStamp, Align::Right);
         char reading[24];
         weatherReading(reading, d.weather, "", u8"°C");
         constexpr Box temperatureBox{318, 157, 246, 69};
@@ -711,10 +728,12 @@ void today(Canvas &c, const Navigation &n, const ProductData &d) {
         value(c, {32, 448, 896, 33}, orText(d.agenda, u8"日历来源未接入"), 22);
         return;
     }
-    char count[40];
-    std::snprintf(count, sizeof count, "%02d–%02d / %02d", n.scroll + 1,
-                  std::min(n.scroll + VisibleAgenda, d.eventCount), d.eventCount);
-    uiNumber(c, {802, 419, 126, 22}, count, 14, Align::Right);
+    if (d.eventCount > VisibleAgenda) {
+        char count[40];
+        std::snprintf(count, sizeof count, "%02d–%02d / %02d", n.scroll + 1,
+                      std::min(n.scroll + VisibleAgenda, d.eventCount), d.eventCount);
+        uiNumber(c, {802, 419, 126, 22}, count, 14, Align::Right);
+    }
     if (d.agendaNotice)
         overviewCaption(c, {690, 419, 105, 22}, d.agendaNotice, Align::Right);
     for (int i = 0; i < VisibleAgenda && i + n.scroll < d.eventCount; ++i) {
@@ -944,7 +963,9 @@ void maintenancePage(Canvas &c, const Navigation &n, const ProductData &d) {
     if (d.nvsCache)
         std::snprintf(buffer, sizeof buffer, "NVS fallback / %u free entries", d.nvsFreeEntries);
     heading(c, span(4, 4, 168, 34), d.fsMounted || d.nvsCache ? buffer : "Not mounted", 21);
-    value(c, span(4, 4, 205, 28), d.cacheMount, 18);
+    value(c, span(4, 2, 205, 28), d.cacheMount, 17);
+    std::snprintf(buffer, sizeof buffer, "GitHub / %s", d.githubCache);
+    value(c, span(6, 2, 205, 28), buffer, 16, false, Align::Right);
     hairline(c, 252);
     overviewCaption(c, span(0, 4, 277, 22), u8"最新设备事件 / LATEST EVENT");
     value(c, span(0, 4, 306, 36), d.logCount ? d.log[d.logCount - 1] : u8"暂无事件", 21);
@@ -1031,9 +1052,7 @@ void githubPage(Canvas &c, const Navigation &n, const ProductData &d) {
     }
 
     const bool totals = gh.account && ready;
-    char storage[40];
-    std::snprintf(storage, sizeof storage, u8"缓存 / %s", d.githubCache);
-    overviewCaption(c, span(0, 2, Top + 3, 22), storage);
+    overviewCaption(c, span(0, 2, Top + 3, 22), "ACCOUNT");
     if (gh.partial) uiLabel(c, span(2, 2, Top + 2, 23), "Partial inventory");
     heading(c, span(0, 4, Top + 25, 36), orText(gh.account, "GITHUB REST"), 26);
     if (totals) {
@@ -1072,24 +1091,29 @@ constexpr int NewsListY = Top + 38;
 constexpr int NewsRowHeight = (Bottom - NewsListY) / NewsRows;
 void newsPage(Canvas &c, const Navigation &n, const NewsData &news) {
     const auto *status = news.status ? news.status : u8"尚未获取新闻";
-    if (news.count)
-        uiLabel(c, span(0, 2, Top + 2, 25), status);
-    if (news.cached)
-        uiLabel(c, span(2, 2, Top + 2, 25), u8"缓存 / CACHED");
     if (news.updatedAt) {
         char observed[48];
         std::snprintf(observed, sizeof observed, u8"更新 %s UTC+8", news.updatedAt);
-        overviewCaption(c, span(4, 3, Top + 3, 24), observed, Align::Right);
+        overviewCaption(c, span(0, 2, Top + 3, 24), observed);
     }
+    if (news.count && news.status)
+        uiLabel(c, span(2, 2, Top + 2, 25), status);
+    if (news.cached)
+        overviewCaption(c, span(4, 2, Top + 3, 24), u8"缓存");
     rule(c, span(0, 8, NewsListY, 1));
     if (!news.count) {
         heading(c, span(0, 8, NewsListY + 52, 44), status, 28);
         return;
     }
-    char folio[28];
-    std::snprintf(folio, sizeof folio, "%02d / %02d",
-                  n.scroll / NewsRows + 1, (news.count + NewsRows - 1) / NewsRows);
-    uiNumber(c, span(7, 1, Top + 1, 28), folio, 17, Align::Right);
+    if (news.count > NewsRows) {
+        char range[32];
+        const int last = std::min(n.scroll + NewsRows, news.count);
+        if (last == n.scroll + 1)
+            std::snprintf(range, sizeof range, "%d / %d", last, news.count);
+        else
+            std::snprintf(range, sizeof range, "%d–%d / %d", n.scroll + 1, last, news.count);
+        uiNumber(c, span(6, 2, Top + 1, 28), range, 17, Align::Right);
+    }
     for (int i = 0; i < NewsRows && i + n.scroll < news.count; ++i) {
         const auto &item = news.rows[i + n.scroll];
         const int y = NewsListY + i * NewsRowHeight;
@@ -1189,12 +1213,35 @@ void drawBatteryHeader(Canvas &c, Battery::Reading reading) {
     batteryHeader(c, reading);
 }
 
+// Mark only the horizontal section. Vertical scroll, article detail and
+// calendar agenda paging never change which of the 4 / 4 / 5 dots is filled.
+static void sectionDots(Canvas &c, Page page) {
+    const int index = int(page);
+    const Section section = Routes[index].section;
+    int first = index, last = index;
+    while (first > 0 && Routes[first - 1].section == section) --first;
+    while (last + 1 < int(Page::Count) && Routes[last + 1].section == section) ++last;
+    constexpr int pitch = 20, cy = 517;
+    const int left = Canvas::Width / 2 - (last - first) * pitch / 2;
+    for (int item = first; item <= last; ++item) {
+        const int cx = left + (item - first) * pitch;
+        for (int y = -5; y <= 5; ++y) {
+            for (int x = -5; x <= 5; ++x) {
+                const int r2 = x*x + y*y;
+                if (r2 > 29) continue;
+                // A single gray edge sample keeps the rings legible on G4.
+                const int ink = r2 > 25 ? 11 : r2 > 20 ? 5 :
+                    item == index ? 0 : r2 >= 13 ? 3 : r2 >= 10 ? 9 : 15;
+                c.pixel(cx + x, cy + y, ink);
+            }
+        }
+    }
+}
+
 void drawPage(Canvas &c, const Navigation &n, const ProductData &d) {
     const auto &route = Routes[int(n.page)];
     const bool isOverview = n.page == Page::Overview;
-    const bool isToday = n.page == Page::Today;
     const bool isCalendar = n.page == Page::Calendar;
-    const bool isFocus = n.page == Page::Focus;
     auto wordmark = uiType(22, true);
     wordmark.spacing = 4;
     c.text(span(0, 3, 16, 31), "NIVEA INK", wordmark);
@@ -1203,6 +1250,11 @@ void drawPage(Canvas &c, const Navigation &n, const ProductData &d) {
     rule(c, span(0, 8, 53, 1));
     overviewCaption(c, {32, 65, 250, 20}, route.name);
     c.text({32, 84, 300, 36}, titles[int(n.page)], uiType(29, true));
+    const auto *notice = n.page == Page::Music ? d.notices.music :
+                         n.page == Page::Feed ? d.notices.feed :
+                         n.page == Page::GitHub ? d.notices.github : nullptr;
+    if (notice)
+        overviewCaption(c, span(6, 2, 92, 22), notice, Align::Right);
 
     const Box saved = c.clip;
     const Box content = isCalendar ? Box{32, 103, 896, 390} :
@@ -1230,39 +1282,8 @@ void drawPage(Canvas &c, const Navigation &n, const ProductData &d) {
     }
     c.clip = saved;
 
-    Text footer = orText(d.footer[int(n.page)], Firmware::Footer);
-    if (isCalendar)
-        footer = "NIVEA INK / Calendar";
-    if (isFocus)
-        footer = "NIVEA INK / Focus";
-    char todayFooter[192];
-    if (isToday && d.weatherStamp) {
-        const char *divider = std::strstr(footer.data, "    Weather ");
-        if (divider && size_t(divider - footer.data) < footer.size)
-            footer.size = size_t(divider - footer.data);
-        std::snprintf(todayFooter, sizeof todayFooter, "Weather %s  |  %.*s",
-                      d.weatherStamp, int(std::min<size_t>(footer.size, 96)), footer.data);
-        footer = todayFooter;
-    }
-    const bool scrollable = scrollLimit(n, d) > 0;
     c.fill(span(0, 8, 495, 1), 10);
-    auto style = type(14);
-    style.ink = 6;
-    c.text({Margin, 508, scrollable ? 675 : 780, 24}, footer, style);
-    if (scrollable) {
-        if (isToday)
-            label(c, span(6, 1, 502, 28), u8"上下滑动", Align::Right);
-        else
-            overviewCaption(c, span(6, 1, 508, 24), u8"上下滑动", Align::Right);
-    }
-    int first = int(n.page), last = first;
-    while (first > 0 && Routes[first - 1].section == route.section)
-        --first;
-    while (last + 1 < int(Page::Count) && Routes[last + 1].section == route.section)
-        ++last;
-    char folio[28];
-    std::snprintf(folio, sizeof folio, "%02d / %02d", int(n.page) - first + 1, last - first + 1);
-    overviewCaption(c, {878, 508, 50, 24}, folio, Align::Right);
+    sectionDots(c, n.page);
 }
 void reconcileDetails(Navigation &n, const ProductData &d) {
     if (n.page == Page::Calendar)
@@ -1373,4 +1394,3 @@ bool interact(Navigation &n, Gesture g, const ProductData &d) {
     n.scroll = 0;
     return true;
 }
-

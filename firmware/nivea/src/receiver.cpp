@@ -277,7 +277,24 @@ bool parseDocument(const char *raw, size_t n, Doc &p) {
     p.Parse<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseIterativeFlag>(raw, n);
     return !p.HasParseError();
 }
-static const char *validateValue(size_t n, Doc &p, Slot &s) {
+// This is a BLE-only phone message. No V1 producer can claim a computer
+// packet originated on the phone. Reuse the V1 repository row validator.
+static bool phoneRepositories(const V &p) {
+    if (p.MemberCount() != 5 || !p.HasMember("source") || p["source"] != "phone" ||
+        !p.HasMember("updatedAt") || !validStamp(p["updatedAt"]) ||
+        !p.HasMember("data") || !p["data"].IsObject()) return false;
+    const auto &d = p["data"];
+    if (d.MemberCount() != 7 || !d.HasMember("state") || d["state"] != "ready" ||
+        !d.HasMember("account") || !validString(d["account"], 1, 39) ||
+        !d.HasMember("partial") || !d["partial"].IsBool() ||
+        !d.HasMember("repositories") || !array(d["repositories"], 0, 8, githubRepo)) return false;
+    for (const auto *key : {"owned", "stars", "forks"})
+        if (!d.HasMember(key) || !(number(d[key], 0, 9007199254740991., true) ||
+                                  (d["partial"].GetBool() && d[key].IsNull())))
+            return false;
+    return true;
+}
+static const char *validateValue(size_t n, Doc &p, Slot &s, bool phone = false) {
     if (!unique(p))
         return "JSON";
     if (!p.IsObject())
@@ -285,6 +302,12 @@ static const char *validateValue(size_t n, Doc &p, Slot &s) {
     if (!p.HasMember("schemaVersion") || !p["schemaVersion"].IsNumber() ||
         p["schemaVersion"].GetDouble() != 1)
         return "VERSION";
+    if (phone && p.HasMember("type") && p["type"] == "nivea.phone.github") {
+        s = GitHub;
+        if (n > GitHubMaxBytes) return "SIZE";
+        if (!phoneRepositories(p)) return "SCHEMA";
+        return business(p, s, timestampMs(p["updatedAt"].GetString()));
+    }
     for (s = Quota; s != News; s = Slot(s + 1))
         if (p.HasMember("type") && p["type"] == types[s])
             break;
@@ -432,6 +455,7 @@ const char *Receiver::accept(const char *raw, size_t n, Slot expected, Origin or
     if (contentChanged) *contentChanged = false;
     if (musicHeartbeat) *musicHeartbeat = false;
     try {
+        if (origin == Origin::Phone && expected != Calendar && expected != GitHub) return "SOURCE";
         if (expected == News && origin == Origin::Local) return "SOURCE";
         if (n > (expected == News ? NewsMaxBytes : 65536)) return "SIZE";
         // BLE hands over its owning DOM. HTTP/cache still use this same parser.
@@ -442,7 +466,7 @@ const char *Receiver::accept(const char *raw, size_t n, Slot expected, Origin or
         if (expected == News)
             return acceptNews(std::move(doc), origin, now, online, contentChanged);
         Slot slot;
-        auto result = validateValue(n, *doc, slot);
+        auto result = validateValue(n, *doc, slot, origin == Origin::Phone);
         if (strcmp(result, "OK"))
             return result;
         auto &p = *doc;
@@ -457,7 +481,9 @@ const char *Receiver::accept(const char *raw, size_t n, Slot expected, Origin or
                                : name != weatherPlace.c_str()))
                 return "SOURCE";
         }
-        if (slot == Calendar && p["source"] != calendarSource.c_str())
+        if (origin == Origin::Phone &&
+            (p["source"] != "phone" || (slot == Calendar && !selected(Calendar)))) return "SOURCE";
+        if (slot == Calendar && origin != Origin::Phone && p["source"] != calendarSource.c_str())
             return "SOURCE";
         auto at = timestampMs(p["updatedAt"].GetString());
         if (now != UnknownTime && at > now + 120000)

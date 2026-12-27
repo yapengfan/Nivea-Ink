@@ -96,6 +96,11 @@ struct ProductData {
     bool phoneData = false;
     Music music;
     const char *quotaStamp = nullptr;
+    // Source state belongs beside the affected content. Detailed diagnostics
+    // remain available to host checks without driving the page footer.
+    struct Notices {
+        const char *usage = nullptr, *feed = nullptr, *music = nullptr, *github = nullptr;
+    } notices;
     const char *footer[int(Page::Count)]{};
     const char *wifi = "Not configured", *bridge = "Not connected";
     const char *bleStatus = "Not initialized";

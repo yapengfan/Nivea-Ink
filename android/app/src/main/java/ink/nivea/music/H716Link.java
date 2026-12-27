@@ -24,17 +24,18 @@ final class H716Link extends BluetoothGattCallback {
         void status(String text);
         void ready();
         void delivered();
+        void request(byte[] bytes);
         void failed(String reason, boolean retryable);
     }
 
-    private enum Phase { OFF, CONNECT, DISCOVER, MTU, CHECK, SUBSCRIBE, READY, WRITE, WAIT_ACK, READ_ACK }
+    private enum Phase { OFF, CONNECT, DISCOVER, MTU, CHECK, SUBSCRIBE, READY, REQUEST_READ, WRITE, WAIT_ACK, READ_ACK }
     private final Handler handler;
     private final Observer observer;
     private BluetoothGatt gatt;
-    private BluetoothGattCharacteristic rx, ack;
+    private BluetoothGattCharacteristic rx, ack, request;
     private Phase phase = Phase.OFF;
     private int mtu, index, serial = ThreadLocalRandom.current().nextInt(65536);
-    private MusicPacket pending;
+    private WirePacket pending;
     private MusicPacket.Ack early;
     private final Runnable timeout = this::timedOut;
 
@@ -69,7 +70,7 @@ final class H716Link extends BluetoothGattCallback {
         enter(Phase.OFF, 0);
         BluetoothGatt old = gatt;
         gatt = null;
-        rx = ack = null;
+        rx = ack = request = null;
         pending = null;
         if (old == null) return;
         try { old.disconnect(); } catch (RuntimeException ignored) { /* adapter or permission lost */ }
@@ -116,10 +117,11 @@ final class H716Link extends BluetoothGattCallback {
             if (service == null) { fail("设备缺少 Nivea Ink 服务", false); return; }
             rx = service.getCharacteristic(RX);
             ack = service.getCharacteristic(ACK);
+            request = service.getCharacteristic(REQUEST);
             if (!supports(rx, BluetoothGattCharacteristic.PROPERTY_WRITE)
                     || !supports(ack, BluetoothGattCharacteristic.PROPERTY_READ | BluetoothGattCharacteristic.PROPERTY_NOTIFY)
                     || ack.getDescriptor(CCC) == null
-                    || !supports(service.getCharacteristic(REQUEST), BluetoothGattCharacteristic.PROPERTY_READ)) {
+                    || !supports(request, BluetoothGattCharacteristic.PROPERTY_READ)) {
                 fail("H716 特征不匹配", false);
                 return;
             }
@@ -148,6 +150,15 @@ final class H716Link extends BluetoothGattCallback {
 
     private void read(BluetoothGatt link, BluetoothGattCharacteristic c, byte[] bytes, int status) {
         dispatch(link, () -> {
+            if (phase == Phase.REQUEST_READ && c == request) {
+                if (status != BluetoothGatt.GATT_SUCCESS || bytes == null || bytes.length > 512) {
+                    fail("读取设备能力失败", true);
+                    return;
+                }
+                enter(Phase.READY, 0);
+                observer.request(bytes);
+                return;
+            }
             if (c != ack || (phase != Phase.CHECK && phase != Phase.READ_ACK)) return;
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 fail("加密读取失败", status != BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION);
@@ -190,10 +201,18 @@ final class H716Link extends BluetoothGattCallback {
         });
     }
 
-    void send(MusicPacket.Track track, long epochMs) {
+    void readRequest() {
         if (!ready()) return;
         safely(() -> {
-            pending = new MusicPacket(track, epochMs, ++serial, mtu);
+            enter(Phase.REQUEST_READ, 6000);
+            if (!gatt.readCharacteristic(request)) fail("无法读取设备请求", true);
+        });
+    }
+
+    void send(String type, byte[] payload) {
+        if (!ready()) return;
+        safely(() -> {
+            pending = new WirePacket(type, payload, ++serial, mtu);
             index = 0;
             early = MusicPacket.Ack.OTHER;
             writeNext();
@@ -211,7 +230,7 @@ final class H716Link extends BluetoothGattCallback {
             rx.setWriteType(type);
             ok = rx.setValue(chunk) && gatt.writeCharacteristic(rx);
         }
-        if (!ok) fail("无法写入音乐分片", true);
+        if (!ok) fail("无法写入数据分片", true);
     }
 
     @Override public void onCharacteristicWrite(BluetoothGatt link, BluetoothGattCharacteristic c, int status) {
