@@ -1,0 +1,39 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+}
+
+android {
+    namespace 'ink.nivea.music'
+    compileSdk 36
+    defaultConfig {
+        applicationId "ink.nivea.music"
+        minSdk 31
+        targetSdk 36
+        versionCode 1
+        versionName "0.1.0"
+    }
+    buildTypes {
+        pilot {
+            // Local hands-on build. Do not ship a debugger with media access.
+            initWith release
+            debuggable false
+            signingConfig signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    testOptions.unitTests.all {
+        // Test-only output consumed by checks/h716.cpp. Never packaged in the APK.
+        def wire = layout.buildDirectory.dir('interop').get().asFile
+        outputs.dir(wire)
+        systemProperty 'ink.wire', wire.absolutePath
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    // The device uses android.jar's built-in org.json implementation.
+    testImplementation 'org.json:json:20261213'
+}
