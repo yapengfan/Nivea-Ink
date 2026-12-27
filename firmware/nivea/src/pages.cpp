@@ -65,15 +65,19 @@ void value(Canvas &c, Box b, Text str, int size = 23, bool tabular = false,
 }
 constexpr uint8_t DividerInk = 7;
 void rule(Canvas &c, Box b) { c.fill({b.x, b.y, b.w, 1}, DividerInk); }
-void row(Canvas &c, int i, Text labelText, Text reading, int offset = 0) {
-    const int y = Top + (i - offset) * Row;
-    rule(c, span(0, 8, y, 1));
-    uiLabel(c, span(0, 3, y + 13, 28), labelText);
-    value(c, span(3, 5, y + 9, 34), reading, 22, true, Align::Right);
+// Major divisions span the grid. Hairlines within a section stay lighter.
+void hairline(Canvas &c, int y, int column = 0, int columns = 8) {
+    c.fill(span(column, columns, y, 1), 11);
 }
-void action(Canvas &c, Box b, Text str) {
-    c.border(b, 5);
-    c.text({b.x + 4, b.y + 15, b.w - 8, 32}, str, type(22, false, Align::Center));
+void backLink(Canvas &c, Text text) {
+    const int x = back.x + 32, y = back.y + back.h / 2;
+    c.fill({x, y - 1, 30, 2}, 0);
+    for (int i = 0; i < 2; ++i) {
+        c.line(x + i, y - 1, x + i + 9, y - 10);
+        c.line(x + i, y, x + i + 9, y + 9);
+    }
+    c.text({x + 46, y - 11, back.w - 80, 28}, text, uiType(21));
+    c.fill({back.x, back.y + back.h - 1, back.w, 1}, DividerInk);
 }
 constexpr int FocusActionsY = 402;
 constexpr Box FocusPrimary = span(0, 2, FocusActionsY, 58);
@@ -262,19 +266,6 @@ void formatMetric(char (&text)[22], int64_t count) {
             std::snprintf(text, sizeof text, "%.1fB", double(count) / 1000000000);
     }
 }
-void metric(Canvas &c, Box b, const char *name, int64_t count) {
-    char text[22];
-    formatMetric(text, count);
-    uiLabel(c, b, name);
-    Box reading{b.x, b.y + 23, b.w, 27};
-    // A lossless compact unit is preferred for small counts, then adjust the
-    // reading size locally to keep both the number and its unit visible.
-    auto compact = uiType(22);
-    compact.tabular = true;
-    while (compact.size > 15 && c.measure(text, compact) > reading.w)
-        --compact.size;
-    c.text(reading, text, compact);
-}
 void overviewCaption(Canvas &c, Box box, Text text, Align align = Align::Left) {
     auto style = uiType(15, false, align);
     style.ink = 6;
@@ -385,40 +376,63 @@ TextStyle detailStyle() {
     style.ellipsize = false;
     return style;
 }
+// Keep the metadata rail aligned between Feed, repositories and the bulletin.
 void eventTime(Canvas &c, Box b, Text stamp) {
     char raw[30]{}, time[16];
     if (stamp.size < sizeof raw)
         std::memcpy(raw, stamp.data, stamp.size);
     Sync::beijingTime(raw, time);
-    uiNumber(c, b, time, 16);
+    auto style = uiType(16);
+    style.tabular = true;
+    style.ink = 5;
+    c.text(b, time, style);
+}
+void story(Canvas &c, Box column, Text title, Text summary) {
+    // Keep one complete line for the title and one for the excerpt. Text
+    // carries the language and the byte limit through ellipsis and fallback.
+    auto headline = uiType(22, true);
+    auto excerpt = type(17);
+    excerpt.ink = 4;
+    c.text({column.x, column.y + 6, column.w, 28}, title, headline);
+    c.text({column.x, column.y + 35, column.w, 24}, summary, excerpt);
+}
+void detailTitle(Canvas &c, Text title) {
+    const auto box = span(0, 6, Top + 28, 55);
+    auto style = uiType(28);
+    if (c.measure(title, style) > box.w) {
+        style = uiType(22, true);
+        style.wrap = true;
+        style.lineHeight = 27;
+    }
+    c.text(box, title, style);
 }
 void feed(Canvas &c, const Navigation &n, const ProductData &d) {
     if (d.messages && n.detail >= 0 && n.detail < d.messageCount) {
         const auto &m = d.messages[n.detail];
-        uiLabel(c, span(0, 2, Top + 2, 25), m.status);
-        eventTime(c, span(2, 2, Top + 1, 27), m.occurredAt);
-        action(c, back, u8"返回列表");
-        heading(c, span(0, 6, Top + 35, 44), m.task, 27);
-        rule(c, span(0, 8, Top + 91, 1));
+        uiLabel(c, span(0, 2, Top + 1, 24), m.status);
+        eventTime(c, span(2, 2, Top + 1, 24), m.occurredAt);
+        backLink(c, u8"返回列表");
+        detailTitle(c, m.task);
+        hairline(c, Top + 87);
         c.text(DetailBody, orText(m.detail, m.summary), detailStyle(), n.scroll);
         return;
     }
-    uiLabel(c, span(0, 2, Top, 24), u8"当前任务");
-    heading(c, span(0, 8, Top + 24, 40), orText(d.currentTask, u8"暂无任务"), 27);
+    overviewCaption(c, span(0, 2, Top + 7, 22), "CURRENT TASK");
+    uiLabel(c, span(0, 2, Top + 32, 25), u8"当前任务");
+    heading(c, span(2, 6, Top + 13, 42), orText(d.currentTask, u8"暂无任务"), 28);
+    rule(c, span(0, 8, ListY, 1));
     if (!d.messages || !d.messageCount) {
-        rule(c, span(0, 8, ListY, 1));
-        value(c, span(0, 8, ListY + 30, 45), u8"暂无 Codex 消息", 30);
-        value(c, span(0, 8, ListY + 80, 33), u8"连接电脑后显示消息、进度及错误摘要", 20);
+        heading(c, span(2, 6, ListY + 54, 42), u8"暂无 Codex 消息", 28);
+        value(c, span(2, 6, ListY + 106, 34), u8"连接电脑后显示消息、进度及错误摘要", 19);
         return;
     }
     for (int i = 0; i < VisibleMessages && i + n.scroll < d.messageCount; ++i) {
         const auto &m = d.messages[i + n.scroll];
         const int y = ListY + i * ListRow;
-        rule(c, span(0, 8, y, 1));
-        eventTime(c, span(0, 2, y + 8, 24), m.occurredAt);
-        uiLabel(c, span(0, 2, y + 34, 23), m.status);
-        c.text(span(2, 6, y + 4, 31), m.task, uiType(23, true));
-        value(c, span(2, 6, y + 35, 25), m.summary, 18);
+        if (i) hairline(c, y, 2, 6);
+        c.text(span(0, 2, y + 9, 25), m.status, uiType(18, true));
+        eventTime(c, span(0, 2, y + 36, 23), m.occurredAt);
+        story(c, span(2, 6, y, ListRow), m.task, m.summary);
     }
 }
 void vinyl(Canvas &c) {
@@ -743,198 +757,366 @@ void batteryHeader(Canvas &c, Battery::Reading b) {
     LocalRefresh::monochrome(c, box);
 }
 
+// System readouts use the same Open Sans captions and native numeric faces
+// as the Work / Life posters. Never initiate a sample from a paint function.
+void devicePage(Canvas &c, const ProductData &d) {
+    char buffer[24];
+    overviewCaption(c, span(0, 3, 137, 24), "CPU / MHz");
+    overviewCaption(c, span(3, 3, 137, 24), u8"实时时钟 / RTC");
+    overviewCaption(c, span(6, 2, 137, 24), u8"设备型号 / BOARD");
+    if (d.cpuMHz)
+        std::snprintf(buffer, sizeof buffer, "%u", d.cpuMHz);
+    else
+        std::snprintf(buffer, sizeof buffer, "--");
+    todayNumber(c, span(0, 3, 157, 69), buffer);
+    clockText(d.rtc, buffer, sizeof buffer);
+    todayNumber(c, span(3, 3, 157, 69), buffer);
+    heading(c, span(0, 3, 235, 27), d.powerMode, 18);
+    if (!d.rtc.valid) value(c, span(3, 3, 235, 27), u8"时钟不可用", 18);
+    c.text(span(6, 2, 177, 45), "H716", uiType(35, true));
+    value(c, span(6, 2, 235, 27), "LILYGO T5-4.7-S3", 18);
+
+    hairline(c, 273);
+    overviewCaption(c, span(0, 4, 287, 22), u8"固件版本 / FIRMWARE");
+    heading(c, span(0, 4, 312, 31), Firmware::Version, 21);
+    overviewCaption(c, span(4, 4, 287, 22), "BUILD");
+    value(c, span(4, 4, 312, 31), d.buildStamp, 21, true);
+    hairline(c, 353);
+
+    overviewCaption(c, span(0, 2, 366, 22), "MEMORY / B");
+    const char *headers[] = {"FREE", "MINIMUM", "LARGEST BLOCK"};
+    const unsigned heap[] = {d.internalFree, d.internalMin, d.internalBlock};
+    const unsigned psram[] = {d.spiramFree, d.spiramMin, d.spiramBlock};
+    uiLabel(c, span(0, 2, 402, 24), "HEAP");
+    uiLabel(c, span(0, 2, 445, 24), "PSRAM");
+    for (int i = 0; i < 3; ++i) {
+        const int col = 2 + i * 2;
+        overviewCaption(c, span(col, 2, 366, 22), headers[i], Align::Right);
+        for (int j = 0; j < 2; ++j) {
+            std::snprintf(buffer, sizeof buffer, "%u", j ? psram[i] : heap[i]);
+            uiNumber(c, span(col, 2, 396 + 43 * j, 32),
+                     d.memorySampled ? buffer : "--", 24, Align::Right);
+        }
+    }
+}
+
+void connectionsPage(Canvas &c, const ProductData &d) {
+    // A paired BLE link does not identify the peer as Windows or Android.
+    // A phone snapshot can also outlive its connection.
+    for (int i = -3; i <= 3; ++i) {
+        c.line(78 + i, 169, 78 + i, 269, 2);
+        c.line(78 + i, 169, 103 + i, 194, 2);
+        c.line(103 + i, 194, 48 + i, 249, 2);
+        c.line(48 + i, 189, 103 + i, 244, 2);
+        c.line(103 + i, 244, 78 + i, 269, 2);
+    }
+    for (int i = -3; i <= 3; ++i) {
+        c.line(493, 200 + i, 571, 200 + i, 2);
+        c.line(550, 179 + i, 571, 200 + i, 2);
+        c.line(571, 238 + i, 493, 238 + i, 2);
+        c.line(514, 259 + i, 493, 238 + i, 2);
+    }
+    for (int i = 0; i < 2; ++i) {
+        const int col = 1 + i * 4;
+        overviewCaption(c, span(col, 3, 181, 25), i ? u8"同步 / LINK" : u8"蓝牙 / BLE");
+        const Text status = i ? d.bridge : d.bleStatus;
+        const Box box = span(col, 3, 220, 54);
+        auto style = uiType(29, true);
+        while (style.size > 21 && c.measure(status, style) > box.w) --style.size;
+        c.text(box, status, style);
+    }
+    hairline(c, 311);
+    overviewCaption(c, span(0, 2, 348, 25), "WI-FI");
+    overviewCaption(c, span(3, 2, 348, 25), u8"支持的音乐来源");
+    overviewCaption(c, span(6, 2, 348, 25), u8"手机音乐");
+    value(c, span(0, 3, 385, 36), d.wifi, 23);
+    value(c, span(3, 3, 385, 36), u8"电脑 / 手机", 23);
+    value(c, span(6, 2, 385, 36), d.phoneData ? u8"已有快照" : u8"暂无数据", 23);
+}
+
 constexpr int SystemHardwareFields = 14;
-void systemPage(Canvas &c, const Navigation &n, const ProductData &d, bool batteryOnly = false) {
-    char buffer[128];
-    switch (n.page) {
-    case Page::Device:
-        row(c, 0, u8"设备型号", "LILYGO T5-4.7-S3 / H716");
-        row(c, 1, u8"固件版本", Firmware::Version);
-        row(c, 2, "Build", d.buildStamp);
-        std::snprintf(buffer, sizeof buffer, "%s / %u MHz", d.powerMode, d.cpuMHz);
-        row(c, 3, "Power / CPU snapshot", d.cpuMHz ? buffer : "--");
-        clockText(d.rtc, buffer, sizeof buffer);
-        row(c, 4, u8"实时时钟", buffer);
-        std::snprintf(buffer, sizeof buffer, "%u / %u / %u B", d.internalFree, d.internalMin, d.internalBlock);
-        row(c, 5, "Heap / free · min · block", d.memorySampled ? buffer : "--");
-        std::snprintf(buffer, sizeof buffer, "%u / %u / %u B", d.spiramFree, d.spiramMin, d.spiramBlock);
-        row(c, 6, "PSRAM / free · min · block", d.memorySampled ? buffer : "--");
-        break;
-    case Page::Connections:
-        row(c, 0, "WI-FI", d.wifi);
-        row(c, 1, u8"蓝牙 BLE", d.bleStatus);
-        row(c, 2, u8"电脑 / Bridge", d.bridge);
-        row(c, 3, u8"手机直连", u8"未配置");
-        row(c, 4, u8"手机数据来源", d.phoneData ? u8"已有桥接快照" : u8"暂无数据");
-        break;
-    case Page::Hardware: {
-        char flash[32], psram[32], measured[40] = "--";
-        const auto b = d.battery;
-        if (b.percent >= 0)
-            std::snprintf(measured, sizeof measured, "%d%% / %d.%03d V", b.percent, b.mv / 1000, b.mv % 1000);
-        const char *level = b.level() == Battery::Level::Unknown ? u8"不可用" :
-                            b.level() == Battery::Level::Critical ? u8"极低电量" :
-                            b.level() == Battery::Level::Low ? u8"低电量" : u8"正常";
-        std::snprintf(flash, sizeof flash, "%u MiB", d.flashBytes / 1048576u);
-        std::snprintf(psram, sizeof psram, "%u MiB", d.psramBytes / 1048576u);
-        const char *fields[] = {u8"画面面板", u8"电容触控", u8"实时时钟", u8"用户按键",
-            u8"I²C 总线", "MCU", "PCB", "Flash", "PSRAM", u8"外接传感器", u8"TF 存储", u8"电量估算 / 电压", u8"电池标称", u8"电量状态"};
-        const char *values[] = {"ED047TC1 / 4.7 in", d.touchReady ? "GT911 / IRQ GPIO47" : u8"不可用",
-            d.rtc.valid ? "PCF8563 / valid" : u8"时钟不可用", "IO21 / WORK · LIFE · SYSTEM",
-            d.busReady ? u8"已初始化" : u8"不可用", "ESP32-S3", "H716 / V2.4",
-            d.flashBytes ? flash : "--", d.psramBytes ? psram : "--", u8"未接入", u8"未接入", measured, "1000 mAh / 3.7 V", level};
-        static_assert(sizeof(fields) / sizeof(*fields) == SystemHardwareFields, "Hardware field count");
-        static_assert(sizeof(values) / sizeof(*values) == SystemHardwareFields, "Hardware value count");
-        for (int i = n.scroll; i < std::min(SystemHardwareFields, n.scroll + HardwareRows); ++i) {
-            if (batteryOnly) {
-                if (i != 11 && i != 13) continue;
-                const auto box = span(3, 5, Top + (i - n.scroll) * Row + 9, 34);
-                c.fill(box, 15);
-                value(c, box, values[i], 22, true, Align::Right);
-            } else {
-                row(c, i, fields[i], values[i], n.scroll);
-            }
-            if (i == 11 || i == 13)
-                LocalRefresh::monochrome(c, span(3, 5, Top + (i - n.scroll) * Row + 9, 34));
-        }
-        break;
+void hardwarePage(Canvas &c, const Navigation &n, const ProductData &d, bool batteryOnly) {
+    char flash[32], psram[32], measured[40] = "--";
+    const auto b = d.battery;
+    if (b.percent >= 0)
+        std::snprintf(measured, sizeof measured, "%d%% / %d.%03d V", b.percent, b.mv / 1000, b.mv % 1000);
+    const char *level = b.level() == Battery::Level::Unknown ? u8"不可用" :
+                        b.level() == Battery::Level::Critical ? u8"极低电量" :
+                        b.level() == Battery::Level::Low ? u8"低电量" : u8"正常";
+    std::snprintf(flash, sizeof flash, "%u MiB", d.flashBytes / 1048576u);
+    std::snprintf(psram, sizeof psram, "%u MiB", d.psramBytes / 1048576u);
+    const char *fields[] = {u8"画面面板", u8"电容触控", u8"实时时钟", u8"用户按键",
+        u8"I²C 总线", "MCU", "PCB", "Flash", "PSRAM", u8"外接传感器", u8"TF 存储", u8"电量估算 / 电压", u8"电池标称", u8"电量状态"};
+    const char *values[] = {"ED047TC1 / 4.7 in", d.touchReady ? "GT911 / IRQ GPIO47" : u8"不可用",
+        d.rtc.valid ? "PCF8563 / valid" : u8"时钟不可用", "IO21 / WORK · LIFE · SYSTEM",
+        d.busReady ? u8"已初始化" : u8"不可用", "ESP32-S3", "H716 / V2.4",
+        d.flashBytes ? flash : "--", d.psramBytes ? psram : "--", u8"未接入", u8"未接入", measured, "1000 mAh / 3.7 V", level};
+    static_assert(sizeof(fields) / sizeof(*fields) == SystemHardwareFields, "Hardware field count");
+    static_assert(sizeof(values) / sizeof(*values) == SystemHardwareFields, "Hardware value count");
+    if (!batteryOnly) {
+        char range[32];
+        std::snprintf(range, sizeof range, u8"%02d—%02d", n.scroll + 1, n.scroll + HardwareRows);
+        overviewCaption(c, span(0, 2, 149, 22), "INDEX");
+        c.text(span(0, 2, 179, 68), range, overviewNumbers(OverviewNumbers60));
+        std::snprintf(range, sizeof range, u8"共 %d 项", SystemHardwareFields);
+        value(c, span(0, 2, 288, 28), range, 18);
+        for (int i = 0; i < SystemHardwareFields; ++i)
+            c.fill({Margin + 14 * i, 263, 11, 5}, i >= n.scroll && i < n.scroll + HardwareRows ? 1 : 12);
     }
-    case Page::Display:
-        row(c, 0, u8"画布", u8"960 × 540 / 横屏");
-        row(c, 1, u8"灰阶格式", u8"4-bit / 16 级灰阶");
-        std::snprintf(buffer, sizeof buffer, "%u B / PSRAM",
-                      unsigned(Canvas::FrameBytes * (d.localRefresh ? 2 : 1) +
-                               (d.localRefresh ? LocalRefresh::ScratchBytes : 0)));
-        row(c, 2, u8"帧缓冲", buffer);
-        row(c, 4, "Font atlas", "Flash mapped / 0 B heap");
-        row(c, 3, u8"刷新方式", d.localRefresh ? u8"黑白局刷 / 灰阶全刷" : u8"事件驱动 / 全屏清除");
-        label(c, span(0, 8, Top + 250, 22), u8"灰阶校验");
-        for (int i = 0; i < 16; ++i)
-            c.fill({Margin + i * 56, Top + 276, 56, 35}, i);
-        c.border({Margin, Top + 276, 896, 35}, 7);
-        break;
-    case Page::Maintenance:
-        if (n.detail == 0) {
-            label(c, span(0, 5, Top + 12, 30), u8"设备事件日志");
-            action(c, back, u8"返回");
-            for (unsigned i = 0; i < d.logCount; ++i) {
-                const int y = Top + 63 + int(i) * 45;
-                rule(c, span(0, 8, y, 1));
-                value(c, span(0, 8, y + 7, 32), d.log[d.logCount - i - 1], 20);
-            }
+    for (int i = n.scroll; i < std::min(SystemHardwareFields, n.scroll + HardwareRows); ++i) {
+        const bool batteryField = i == 11 || i == 13;
+        if (batteryOnly && !batteryField) continue;
+        const int y = Top + (i - n.scroll) * Row;
+        const auto box = span(4, 4, y + 9, 34);
+        if (batteryOnly) {
+            c.fill(box, 15);
         } else {
-            row(c, 0, u8"固件版本", Firmware::Version);
-            std::snprintf(buffer, sizeof buffer, "SPIFFS %u B free", d.fsFree);
-            if (d.nvsCache)
-                std::snprintf(buffer, sizeof buffer, "NVS fallback / %u free entries", d.nvsFreeEntries);
-            row(c, 1, "Cache storage", d.fsMounted || d.nvsCache ? buffer : "Not mounted");
-            row(c, 2, "Cache mount", d.cacheMount);
-            label(c, span(0, 8, Top + 151, 25), u8"最新设备事件");
-            value(c, span(0, 8, Top + 175, 34),
-                  d.logCount ? d.log[d.logCount - 1] : u8"暂无事件");
-            std::snprintf(buffer, sizeof buffer, "Refreshes %u  /  Events %u  /  OTA: not configured",
-                          d.refreshes, d.logCount);
-            value(c, span(0, 8, Top + 281, 27), buffer, 18);
-            std::snprintf(buffer, sizeof buffer, "Queue %u/3  /  Peak %u  /  Restored %u  /  Display faults %u",
-                          d.queued, d.queuePeak, d.restored, d.displayFaults);
-            value(c, span(0, 8, Top + 311, 27), buffer, 18);
-            if (d.logCount)
-                action(c, logButton, u8"查看事件日志");
+            if (i != n.scroll) hairline(c, y, 2, 6);
+            uiLabel(c, span(2, 2, y + 15, 27), fields[i]);
         }
-        break;
-    default:
-        break;
+        value(c, box, values[i], 22, true, Align::Right);
+        if (batteryField) LocalRefresh::monochrome(c, box);
     }
+}
+
+void displayPage(Canvas &c, const ProductData &d) {
+    overviewCaption(c, span(0, 4, 136, 24), u8"画布 / PX");
+    const auto big = overviewNumbers(TodayNumbers70);
+    c.text({32, 158, 123, 69}, "960", big);
+    for (int i = 0; i < 5; ++i) {
+        c.line(172 + i, 181, 198 + i, 207, 3);
+        c.line(172 + i, 207, 198 + i, 181, 3);
+    }
+    c.text({218, 158, 123, 69}, "540", big);
+    value(c, {360, 195, 100, 30}, u8"横屏", 19);
+    overviewCaption(c, span(4, 4, 136, 24), u8"灰阶格式 / GRAYSCALE");
+    c.text(span(4, 1, 158, 69), "4", big);
+    heading(c, {538, 194, 208, 32}, u8"bit / 16 级灰阶", 21);
+
+    hairline(c, 249);
+    const auto third = [](int col, int y) {
+        constexpr int pitch = (Body.w + Gap) / 3;
+        return Box{Margin + col * pitch, y, pitch - Gap, 32};
+    };
+    overviewCaption(c, third(0, 269), u8"帧缓冲 / FRAMEBUFFER");
+    overviewCaption(c, third(1, 269), u8"刷新方式 / REFRESH");
+    overviewCaption(c, third(2, 269), "FONT ATLAS");
+    char memory[32];
+    std::snprintf(memory, sizeof memory, "%u B / PSRAM",
+                  unsigned(Canvas::FrameBytes * (d.localRefresh ? 2 : 1) +
+                           (d.localRefresh ? LocalRefresh::ScratchBytes : 0)));
+    value(c, third(0, 299), memory, 20, true);
+    value(c, third(1, 299), d.localRefresh ? u8"黑白局刷 / 灰阶全刷" : u8"事件驱动 / 全屏清除", 20);
+    value(c, third(2, 299), "Flash mapped / 0 B heap", 20);
+
+    overviewCaption(c, span(0, 8, 355, 24), u8"灰阶校验 / 16 LEVELS");
+    constexpr int step = Body.w / 16;
+    for (int i = 0; i < 16; ++i) {
+        char number[4];
+        std::snprintf(number, sizeof number, "%02d", i);
+        const int x = Margin + i * step;
+        c.fill({x, 385, step, 54}, i);
+        overviewCaption(c, {x, 450, step, 22}, number, Align::Center);
+    }
+    c.border(span(0, 8, 385, 54), 7);
+}
+
+void maintenancePage(Canvas &c, const Navigation &n, const ProductData &d) {
+    if (n.detail == 0) {
+        heading(c, span(0, 5, 145, 36), u8"设备事件日志 / EVENT LOG", 22);
+        backLink(c, u8"返回");
+        for (unsigned i = 0; i < d.logCount; ++i) {
+            const int y = Top + 69 + int(i) * 46;
+            char number[12];
+            std::snprintf(number, sizeof number, "%02u", d.logCount - i);
+            if (i) hairline(c, y, 1, 7);
+            overviewCaption(c, span(0, 1, y + 15, 22), number);
+            value(c, span(1, 7, y + 10, 32), d.log[d.logCount - i - 1], 20);
+        }
+        return;
+    }
+    char buffer[64];
+    overviewCaption(c, span(0, 4, 138, 22), u8"固件版本 / FIRMWARE");
+    heading(c, span(0, 4, 168, 34), Firmware::Version, 21);
+    value(c, span(0, 4, 205, 28), "OTA / Not configured", 18);
+    overviewCaption(c, span(4, 4, 138, 22), u8"缓存 / CACHE");
+    std::snprintf(buffer, sizeof buffer, "SPIFFS %u B free", d.fsFree);
+    if (d.nvsCache)
+        std::snprintf(buffer, sizeof buffer, "NVS fallback / %u free entries", d.nvsFreeEntries);
+    heading(c, span(4, 4, 168, 34), d.fsMounted || d.nvsCache ? buffer : "Not mounted", 21);
+    value(c, span(4, 4, 205, 28), d.cacheMount, 18);
+    hairline(c, 252);
+    overviewCaption(c, span(0, 4, 277, 22), u8"最新设备事件 / LATEST EVENT");
+    value(c, span(0, 4, 306, 36), d.logCount ? d.log[d.logCount - 1] : u8"暂无事件", 21);
+    if (d.logCount) {
+        c.fill(logButton, 1);
+        auto button = uiType(20, true, Align::Center);
+        button.ink = 15;
+        c.text({logButton.x, logButton.y + 18, logButton.w, 28}, u8"查看事件日志", button);
+    }
+    const char *labels[] = {"REFRESHES", "EVENTS", "QUEUE", "QUEUE PEAK", "RESTORED", "DISPLAY FAULTS"};
+    const unsigned counters[] = {d.refreshes, d.logCount, d.queued, d.queuePeak, d.restored, d.displayFaults};
+    for (int i = 0; i < 6; ++i) {
+        const int x = span(4, 4, 0, 0).x + 149 * (i % 3);
+        const int y = 277 + 96 * (i / 3);
+        overviewCaption(c, {x, y, 142, 22}, labels[i]);
+        std::snprintf(buffer, sizeof buffer, i == 2 ? "%u / 3" : "%u", counters[i]);
+        const Box box{x, y + 29, 142, 40};
+        auto number = overviewNumbers(OverviewNumbers29);
+        if (i == 2 || c.measure(buffer, number) > box.w)
+            uiNumber(c, box, buffer, i == 2 ? 27 : 21);
+        else
+            c.text(box, buffer, number);
+    }
+}
+
+void systemPage(Canvas &c, const Navigation &n, const ProductData &d) {
+    switch (n.page) {
+    case Page::Device: devicePage(c, d); break;
+    case Page::Connections: connectionsPage(c, d); break;
+    case Page::Hardware: hardwarePage(c, n, d, false); break;
+    case Page::Display: displayPage(c, d); break;
+    case Page::Maintenance: maintenancePage(c, n, d); break;
+    default: break;
+    }
+}
+
+// Count columns share the same right edge in the summary and every row.
+void repoCount(Canvas &c, int column, int y, int64_t count, bool total) {
+    char text[22];
+    formatMetric(text, count);
+    const Box box = span(column, 1, y, 35);
+    auto style = total ? overviewNumbers(OverviewNumbers29) : uiType(21);
+    style.align = Align::Right;
+    style.tabular = true;
+    if (c.measure(text, style) > box.w) {
+        style = uiType(19, false, Align::Right);
+        style.tabular = true;
+        while (style.size > 14 && c.measure(text, style) > box.w) --style.size;
+    }
+    c.text(box, text, style);
 }
 void githubPage(Canvas &c, const Navigation &n, const ProductData &d) {
     const auto &gh = d.github;
-    uiLabel(c, span(0, 3, Top, 23), orText(gh.account, "GITHUB REST"));
-    if (n.detail < 0)
-        uiLabel(c, span(5, 3, Top, 23), d.githubCache, Align::Right);
-    if (strcmp(gh.state, "ready")) {
-        const char *state = !strcmp(gh.state, "unconfigured") ? "GitHub is not configured" :
-            !strcmp(gh.state, "auth_failed") ? "GitHub authorization failed" :
-            !strcmp(gh.state, "rate_limited") ? "GitHub rate limit reached" : "GitHub unavailable";
-        value(c, span(0, 5, Top + 26, 28), state, 21);
-    }
+    const bool ready = !std::strcmp(gh.state, "ready");
+    const char *error = !std::strcmp(gh.state, "unconfigured") ? "GitHub is not configured" :
+        !std::strcmp(gh.state, "auth_failed") ? "GitHub authorization failed" :
+        !std::strcmp(gh.state, "rate_limited") ? "GitHub rate limit reached" : "GitHub unavailable";
     if (n.detail >= 0 && n.detail < gh.count) {
         const auto &repo = gh.rows[n.detail];
-        action(c, back, u8"返回");
-        heading(c, span(0, 6, Top + 55, 37), repo.id, 26);
-        label(c, span(0, 2, Top + 98, 23), orText(repo.language, "--"));
-        eventTime(c, span(2, 2, Top + 98, 23), repo.activityAt);
-        metric(c, span(4, 1, Top + 98, 24), "STARS", repo.stars);
-        metric(c, span(5, 1, Top + 98, 24), "FORKS", repo.forks);
-        auto style = detailStyle();
-        style.ellipsize = true;
-        c.text(span(0, 8, Top + 154, 82), orText(repo.description, "No description"), style);
-        uiLabel(c, span(0, 2, Top + 246, 24), "LATEST COMMIT");
-        value(c, span(2, 6, Top + 245, 26), orText(repo.commit, "--"), 20);
-        uiLabel(c, span(0, 2, Top + 281, 24), "LATEST RELEASE");
-        value(c, span(2, 6, Top + 280, 26), orText(repo.release, "--"), 20);
+        overviewCaption(c, span(0, ready ? 6 : 3, Top + 2, 23), orText(gh.account, "GITHUB REST"));
+        detailTitle(c, repo.id);
+        backLink(c, u8"返回列表");
+        if (!ready)
+            uiLabel(c, span(3, 3, Top + 2, 24), error, Align::Right);
+        const int y = Top + 99;
+        overviewCaption(c, span(0, 2, y, 23), "LANGUAGE");
+        overviewCaption(c, span(2, 2, y, 23), "ACTIVITY / UTC+8");
+        overviewCaption(c, span(6, 1, y, 23), "STARS", Align::Right);
+        overviewCaption(c, span(7, 1, y, 23), "FORKS", Align::Right);
+        heading(c, span(0, 2, y + 24, 30), orText(repo.language, "--"), 21);
+        eventTime(c, span(2, 2, y + 28, 23), repo.activityAt);
+        repoCount(c, 6, y + 19, repo.stars, true);
+        repoCount(c, 7, y + 19, repo.forks, true);
+        hairline(c, Top + 166);
+        auto description = type(20);
+        description.wrap = true;
+        c.text(span(0, 8, Top + 184, 78), orText(repo.description, "No description"), description);
+        hairline(c, Top + 271);
+        overviewCaption(c, span(0, 2, Top + 289, 23), "LATEST COMMIT");
+        value(c, span(2, 6, Top + 285, 28), orText(repo.commit, "--"), 20);
+        overviewCaption(c, span(0, 2, Top + 326, 23), "LATEST RELEASE");
+        value(c, span(2, 6, Top + 322, 28), orText(repo.release, "--"), 20);
         return;
     }
-    if (gh.account && (gh.count || !strcmp(gh.state, "ready"))) {
-        const int top = Top + 21;
-        if (!strcmp(gh.state, "ready")) {
-            metric(c, span(0, 2, top, 24), "OWNED PUBLIC", gh.owned);
-            metric(c, span(2, 2, top, 24), "STARS", gh.stars);
-            metric(c, span(4, 2, top, 24), "FORKS", gh.forks);
-        }
-        if (gh.partial)
-            label(c, span(6, 2, top + 23, 23), "Partial inventory", Align::Right);
-        if (!gh.count)
-            value(c, span(0, 8, ListY + 16, 33), gh.owned == 0 ? "No public repositories" : "No selected repositories", 23);
+
+    const bool totals = gh.account && ready;
+    char storage[40];
+    std::snprintf(storage, sizeof storage, u8"缓存 / %s", d.githubCache);
+    overviewCaption(c, span(0, 2, Top + 3, 22), storage);
+    if (gh.partial) uiLabel(c, span(2, 2, Top + 2, 23), "Partial inventory");
+    heading(c, span(0, 4, Top + 25, 36), orText(gh.account, "GITHUB REST"), 26);
+    if (totals) {
+        overviewCaption(c, span(4, 2, Top + 3, 22), "OWNED PUBLIC", Align::Right);
+        repoCount(c, 5, Top + 24, gh.owned, true);
     }
+    if (totals || gh.count) {
+        overviewCaption(c, span(6, 1, Top + 3, 22), "STARS", Align::Right);
+        overviewCaption(c, span(7, 1, Top + 3, 22), "FORKS", Align::Right);
+        if (totals) {
+            repoCount(c, 6, Top + 24, gh.stars, true);
+            repoCount(c, 7, Top + 24, gh.forks, true);
+        }
+    }
+    rule(c, span(0, 8, ListY, 1));
+    if (!gh.count) {
+        heading(c, span(0, 8, ListY + 49, 44), !ready ? error :
+                gh.owned == 0 ? "No public repositories" : "No selected repositories", 28);
+        return;
+    }
+    // A failed refresh can still have a usable snapshot.
+    if (!ready) uiLabel(c, span(4, 4, Top + 30, 25), error, Align::Right);
     for (int i = 0; i < VisibleMessages && n.scroll + i < gh.count; ++i) {
         const auto &repo = gh.rows[n.scroll + i];
         const int y = ListY + i * ListRow;
-        rule(c, span(0, 8, y, 1));
-        heading(c, span(0, 6, y + 4, 30), repo.id, 23);
-        label(c, span(0, 1, y + 35, 23), orText(repo.language, "--"));
-        value(c, span(1, 5, y + 33, 25), orText(repo.description, "No description"), 18);
-        eventTime(c, span(6, 2, y + 7, 24), repo.activityAt);
-        char counts[64], stars[22] = "--", forks[22] = "--";
-        if (repo.stars >= 0)
-            std::snprintf(stars, sizeof stars, "%lld", (long long)repo.stars);
-        if (repo.forks >= 0)
-            std::snprintf(forks, sizeof forks, "%lld", (long long)repo.forks);
-        std::snprintf(counts, sizeof counts, "%s stars / %s forks", stars, forks);
-        label(c, span(6, 2, y + 35, 23), counts);
+        if (i) hairline(c, y);
+        c.text(span(0, 2, y + 9, 25), orText(repo.language, "--"), uiType(17, true));
+        eventTime(c, span(0, 2, y + 36, 23), repo.activityAt);
+        story(c, span(2, 4, y, ListRow), repo.id, orText(repo.description, "No description"));
+        repoCount(c, 6, y + 18, repo.stars, false);
+        repoCount(c, 7, y + 18, repo.forks, false);
     }
 }
 constexpr int NewsRows = 4;
-constexpr int NewsRowHeight = 75;
-constexpr int NewsListY = Top + 43;
+constexpr int NewsListY = Top + 38;
+constexpr int NewsRowHeight = (Bottom - NewsListY) / NewsRows;
 void newsPage(Canvas &c, const Navigation &n, const NewsData &news) {
     const auto *status = news.status ? news.status : u8"尚未获取新闻";
-    if (!news.count)
-        value(c, span(0, 5, Top, 35), status, 24);
-    else
-        label(c, span(0, 3, Top + 3, 28), status);
+    if (news.count)
+        uiLabel(c, span(0, 2, Top + 2, 25), status);
     if (news.cached)
-        label(c, span(3, 1, Top + 3, 28), u8"缓存");
+        uiLabel(c, span(2, 2, Top + 2, 25), u8"缓存 / CACHED");
     if (news.updatedAt) {
         char observed[48];
         std::snprintf(observed, sizeof observed, u8"更新 %s UTC+8", news.updatedAt);
-        label(c, span(4, 3, Top + 3, 28), observed);
+        overviewCaption(c, span(4, 3, Top + 3, 24), observed, Align::Right);
     }
-    if (!news.count)
+    rule(c, span(0, 8, NewsListY, 1));
+    if (!news.count) {
+        heading(c, span(0, 8, NewsListY + 52, 44), status, 28);
         return;
-    char folio[16];
+    }
+    char folio[28];
     std::snprintf(folio, sizeof folio, "%02d / %02d",
                   n.scroll / NewsRows + 1, (news.count + NewsRows - 1) / NewsRows);
-    uiNumber(c, span(7, 1, Top + 3, 28), folio, 17, Align::Right);
+    uiNumber(c, span(7, 1, Top + 1, 28), folio, 17, Align::Right);
     for (int i = 0; i < NewsRows && i + n.scroll < news.count; ++i) {
         const auto &item = news.rows[i + n.scroll];
         const int y = NewsListY + i * NewsRowHeight;
-        rule(c, span(0, 8, y, 1));
-        heading(c, span(0, 6, y + 6, 32), item.title, 23);
+        if (i) hairline(c, y);
+        c.text(span(0, 2, y + 7, 24), item.source, uiType(17, true));
+        overviewCaption(c, span(0, 2, y + 30, 21), item.category);
         if (item.publishedAt)
-            eventTime(c, span(6, 2, y + 8, 22), item.publishedAt);
-        label(c, span(0, 1, y + 43, 24), item.source);
-        label(c, span(1, 1, y + 43, 24), item.category);
-        value(c, span(2, 6, y + 40, 27), item.summary, 18);
+            eventTime(c, span(0, 2, y + 51, 22), item.publishedAt);
+        // Share three lines between headline and excerpt. Even a two-line
+        // headline leaves a full summary line inside the row.
+        auto headline = uiType(22, true);
+        const Box article = span(2, 6, y + 6, NewsRowHeight - 8);
+        if (c.measure(item.title, headline) > article.w) {
+            headline = uiType(20, true);
+            headline.lineHeight = 24;
+            headline.wrap = true;
+        }
+        const int lines = headline.wrap && c.measure(item.title, headline) > article.w ? 2 : 1;
+        const int titleHeight = lines * headline.lineHeight;
+        c.text({article.x, article.y, article.w, titleHeight}, item.title, headline);
+        if (item.summary) {
+            auto summary = type(16);
+            summary.ink = 4;
+            summary.lineHeight = 20;
+            summary.wrap = true;
+            c.text(span(2, 6, article.y + titleHeight, (3 - lines) * summary.lineHeight), item.summary, summary);
+        }
     }
 }
 int scrollLimit(const Navigation &n, const ProductData &d) {
@@ -999,7 +1181,7 @@ void drawOverviewPortrait(Canvas &c, const ProductData &d) {
 
 void drawBatteryUpdate(Canvas &c, const Navigation &n, const ProductData &d) {
     drawBatteryHeader(c, d.battery);
-    if (n.page == Page::Hardware) systemPage(c, n, d, true);
+    if (n.page == Page::Hardware) hardwarePage(c, n, d, true);
 }
 
 void drawBatteryHeader(Canvas &c, Battery::Reading reading) {
@@ -1013,20 +1195,14 @@ void drawPage(Canvas &c, const Navigation &n, const ProductData &d) {
     const bool isToday = n.page == Page::Today;
     const bool isCalendar = n.page == Page::Calendar;
     const bool isFocus = n.page == Page::Focus;
-    const bool posterChrome = isOverview || n.page == Page::Music || isToday || isCalendar || isFocus;
     auto wordmark = uiType(22, true);
-    wordmark.spacing = posterChrome ? 4 : 2;
+    wordmark.spacing = 4;
     c.text(span(0, 3, 16, 31), "NIVEA INK", wordmark);
     uiLabel(c, span(4, 4, 20, 26), sectionName(route.section), Align::Right);
     drawBatteryHeader(c, d.battery);
     rule(c, span(0, 8, 53, 1));
-    if (posterChrome) {
-        overviewCaption(c, {32, 65, 250, 20}, route.name);
-        c.text({32, 84, 300, 36}, titles[int(n.page)], uiType(29, true));
-    } else {
-        uiLabel(c, span(0, 5, 62, 24), route.name);
-        c.text(span(0, 8, 84, 43), titles[int(n.page)], uiType(34, true));
-    }
+    overviewCaption(c, {32, 65, 250, 20}, route.name);
+    c.text({32, 84, 300, 36}, titles[int(n.page)], uiType(29, true));
 
     const Box saved = c.clip;
     const Box content = isCalendar ? Box{32, 103, 896, 390} :
@@ -1068,28 +1244,25 @@ void drawPage(Canvas &c, const Navigation &n, const ProductData &d) {
                       d.weatherStamp, int(std::min<size_t>(footer.size, 96)), footer.data);
         footer = todayFooter;
     }
-    if (posterChrome) {
-        c.fill({32, 495, 896, 1}, 10);
-        auto style = type(14);
-        style.ink = 6;
-        c.text({32, 508, isToday && scrollLimit(n, d) > 0 ? 675 : 780, 24}, footer, style);
-    } else {
-        rule(c, span(0, 8, 490, 1));
-        value(c, span(0, 6, 502, 29), footer, 16);
+    const bool scrollable = scrollLimit(n, d) > 0;
+    c.fill(span(0, 8, 495, 1), 10);
+    auto style = type(14);
+    style.ink = 6;
+    c.text({Margin, 508, scrollable ? 675 : 780, 24}, footer, style);
+    if (scrollable) {
+        if (isToday)
+            label(c, span(6, 1, 502, 28), u8"上下滑动", Align::Right);
+        else
+            overviewCaption(c, span(6, 1, 508, 24), u8"上下滑动", Align::Right);
     }
-    if (scrollLimit(n, d) > 0)
-        label(c, span(6, 1, 502, 28), u8"上下滑动", Align::Right);
     int first = int(n.page), last = first;
     while (first > 0 && Routes[first - 1].section == route.section)
         --first;
     while (last + 1 < int(Page::Count) && Routes[last + 1].section == route.section)
         ++last;
-    char folio[24];
+    char folio[28];
     std::snprintf(folio, sizeof folio, "%02d / %02d", int(n.page) - first + 1, last - first + 1);
-    if (posterChrome)
-        overviewCaption(c, {878, 508, 50, 24}, folio, Align::Right);
-    else
-        uiNumber(c, span(7, 1, 502, 28), folio, 17, Align::Right);
+    overviewCaption(c, {878, 508, 50, 24}, folio, Align::Right);
 }
 void reconcileDetails(Navigation &n, const ProductData &d) {
     if (n.page == Page::Calendar)

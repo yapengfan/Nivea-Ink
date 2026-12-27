@@ -820,6 +820,143 @@ void pages(const char *folder) {
     assert(interact(n, {GestureKind::Tap, 42, Layout::ListY + 12}, d));
     assert(n.detail == 1 && n.detailIdSize == 6 && !memcmp(n.detailId, "feed-1", 6));
 }
+// Deterministic, fictional data for before/after comparisons. Hardware diagnostics
+// below are sample readings, never measurements of the connected board.
+void posterPages(const char *folder) {
+    Message messages[] = {
+        {u8"检查电子纸的局部刷新", "progress",
+         u8"正在核对时钟走分时的屏幕变化。\n\n对照 14:27 和 14:28 的两帧画面，检查分钟数字是否清晰，并确认日期、天气和日程区域保持原样。",
+         {}, "m1", "2026-12-07T06:28:00Z"},
+        {"Calendar / 日程同步", "completed", u8"已更新本周日程，全天和跨日事件均已标记。", {}, "m2", "2026-12-07T06:12:00Z"},
+        {u8"整理图像资源", "message", u8"四张立绘的预览已放入同一目录。", {}, "m3", "2026-12-07T05:40:00Z"},
+        {u8"导出字体样张", "completed", u8"已生成 Open Sans 法语与中文混排样张。", {}, "m4", "2026-12-07T04:53:00Z"}
+    };
+    Repository repos[] = {
+        {"Nivea-Ink", u8"面向电子纸的桌面信息终端", "C++", "2026-12-07T06:20:00Z",
+         u8"统一日历和专注页面的日期格式", "v0.4.0", 112, 14},
+        {"paper-bridge", u8"通过蓝牙同步桌面数据与日程", "Python", "2026-12-06T08:03:00Z", {}, {}, 36, 5},
+        {"type-atlas", "Multilingual glyph atlas generator", "Rust", "2026-12-05T09:27:00Z", {}, {}, 18, 2},
+        {"ink-preview", u8"灰阶图像与布局预览工具", "TypeScript", "2026-12-02T05:15:00Z", {}, {}, 9, 0}
+    };
+    NewsItem stories[] = {
+        {u8"城市的夜空，還能看見多少星星？", u8"BBC 中文", "World", u8"從街道照明到自然保護區，研究者正在記錄夜空的變化。",
+         "https://example.org/sky", "zh", "2026-12-07T06:25:00Z"},
+        {"How birds navigate across the open ocean", "Nature", "Science", "A tracking study follows seabirds on their longest journeys.",
+         "https://example.org/ocean", "en", "2026-12-07T05:56:00Z"},
+        {"The new generation of electronic paper", "BBC Technology", "Technology", "Lightweight displays are finding a place beyond the e-reader.",
+         "https://example.org/paper", "en", "2026-12-07T04:17:00Z"},
+        {"A railway through the heart of the Alps", "The Guardian World", "World", "A night train brings mountain towns closer together.",
+         "https://example.org/rail", "en", "2026-12-07T02:34:00Z"},
+        {"The science of silence", "Nature", "Science", {}, "https://example.org/sound", "en", nullptr}
+    };
+    ProductData d;
+    d.rtc = {true, 2026, 12, 7, 14, 30, 0};
+    d.battery = Battery::estimate(4050);
+    d.currentTask = u8"对比电子纸刷新前后的画面";
+    d.messages = messages;
+    d.messageCount = 4;
+    d.footer[int(Page::Feed)] = "live / updated 12-07 14:28 UTC+8";
+    d.github = {"ink-lab", "ready", repos, 4, 4, 175, 21, false};
+    d.githubCache = "SPIFFS";
+    d.footer[int(Page::GitHub)] = "GitHub REST / live / Snapshot 12-07 14:25 UTC+8";
+    d.news = {stories, 5, u8"新闻已同步", "12-07 14:26", false};
+    d.touchReady = d.busReady = d.localRefresh = d.fsMounted = d.memorySampled = true;
+    d.wifi = "Offline";
+    d.bridge = "Paired";
+    d.bleStatus = "Connected";
+    d.buildStamp = "Dec  7 2026 10:25:04";
+    d.powerMode = "CONNECTED_IDLE";
+    d.cpuMHz = 80;
+    d.flashBytes = 16 << 20;
+    d.psramBytes = 8 << 20;
+    d.internalFree = 82176; d.internalMin = 55488; d.internalBlock = 45056;
+    d.spiramFree = 6382912; d.spiramMin = 6225408; d.spiramBlock = 6029312;
+    d.cacheMount = "SPIFFS mounted";
+    d.fsFree = 2468352;
+    d.refreshes = 128; d.queuePeak = 2; d.restored = 7;
+    for (const char *event : {"GT911 initialized", "RTC time valid", "Overview", "Today", "Calendar", "Device"})
+        d.record(event);
+
+    Navigation n;
+    std::vector<uint8_t> frame(Canvas::FrameBytes + 2, 0xA5);
+    Canvas c(frame.data() + 1);
+    auto render = [&](const std::string &name) {
+        std::fill(frame.begin() + 1, frame.end() - 1, 255);
+        reconcileDetails(n, d);
+        drawPage(c, n, d);
+        rememberPresentedRows(n, d);
+        assert(frame.front() == 0xA5 && frame.back() == 0xA5);
+        if (folder) saveFrame(std::string(folder) + "/beauty-" + name + ".pgm", frame.data() + 1);
+    };
+    for (auto page : {Page::Feed, Page::GitHub, Page::News, Page::Device, Page::Connections,
+                      Page::Hardware, Page::Display, Page::Maintenance}) {
+        n.open(page);
+        render(std::to_string(int(page)));
+        if (page == Page::Feed || page == Page::GitHub || page == Page::Maintenance) {
+            const Box hit = page == Page::Maintenance ? Layout::logButton :
+                            Layout::span(0, 8, Layout::ListY, Layout::ListRow);
+            assert(interact(n, {GestureKind::Tap, hit.x + hit.w / 2, hit.y + hit.h / 2}, d) && n.detail == 0);
+            render(page == Page::Feed ? "feed-detail" : page == Page::GitHub ? "github-detail" : "maintenance-log");
+            assert(interact(n, {GestureKind::Tap, Layout::back.x + 8, Layout::back.y + 8}, d) && n.detail == -1);
+        }
+    }
+    n.open(Page::Hardware);
+    for (int i = 0; i < 7; ++i) {
+        assert(interact(n, {GestureKind::Up, 400, 320}, d));
+        // A battery row may scroll into view before the second one does.
+        std::vector<uint8_t> updated(Canvas::FrameBytes, 255), target(Canvas::FrameBytes, 255);
+        Canvas partial(updated.data()), full(target.data());
+        drawPage(partial, n, d);
+        auto low = d;
+        low.battery = Battery::estimate(3450);
+        drawBatteryUpdate(partial, n, low);
+        drawPage(full, n, low);
+        assert(updated == target);
+        drawBatteryUpdate(partial, n, d);
+        std::fill(target.begin(), target.end(), 255);
+        drawPage(full, n, d);
+        assert(updated == target);
+    }
+    render("hardware-end");
+    assert(!interact(n, {GestureKind::Up, 400, 320}, d));
+    n.open(Page::News);
+    d.news.status = u8"Bridge 不可用";
+    d.news.cached = true;
+    render("news-cache");
+    assert(interact(n, {GestureKind::Up, 400, 320}, d) && n.scroll == 4);
+    render("news-last");
+    assert(!interact(n, {GestureKind::Up, 400, 320}, d));
+    d.news = {nullptr, 0, u8"暂无新闻", "12-07 14:26", false};
+    render("news-empty");
+    assert(!n.scroll);
+    n.open(Page::GitHub);
+    d.github = {"ink-lab", "rate_limited"};
+    d.footer[int(Page::GitHub)] = "GitHub REST / no_data / Snapshot 12-07 14:25 UTC+8";
+    render("github-error");
+    d.github = {"ink-lab", "rate_limited", repos, 4, -1, -1, -1, true};
+    repos[0].id = "Nivea-Ink-device-and-bridge-for-monochrome-electronic-paper-displays";
+    render("github-cache");
+    assert(interact(n, {GestureKind::Tap, 260, Layout::ListY + 9}, d) && n.detail == 0);
+    render("github-cached-detail");
+    n.open(Page::Feed);
+    const std::string longName(90, 'W');
+    d.currentTask = messages[0].task = longName.c_str();
+    messages[0].summary = TypographySamples::Summary;
+    render("feed-long");
+    d.currentTask = {};
+    d.messageCount = 0;
+    d.footer[int(Page::Feed)] = "No data";
+    render("feed-empty");
+    assert(!interact(n, {GestureKind::Tap, 100, Layout::ListY + 8}, d));
+    n.open(Page::Connections);
+    d.bleStatus = "Disconnected";
+    d.bridge = "Offline";
+    render("connections-offline");
+    d.bleStatus = "Not initialized";
+    d.bridge = "Waiting for receiver";
+    render("connections-waiting");
+    std::puts("PASS eight poster pages, list/details, cache, empty states and offline fixtures");
+}
 void calendarPage(const char *folder) {
     using namespace Gregorian;
     Navigation n;
@@ -1441,6 +1578,7 @@ int main(int argc, char **argv) {
     geometry();
     navigation();
     pages(argc > 1 ? argv[1] : nullptr);
+    posterPages(argc > 1 ? argv[1] : nullptr);
     calendarPage(argc > 1 ? argv[1] : nullptr);
     focusPoster(argc > 1 ? argv[1] : nullptr);
     newsPage(argc > 1 ? argv[1] : nullptr, argc > 2 ? argv[2] : nullptr);
