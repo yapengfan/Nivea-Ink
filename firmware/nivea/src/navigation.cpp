@@ -21,9 +21,21 @@ void Navigation::advanceSection() {
     }
 }
 bool Navigation::adjacent(int delta) {
-    const int target = int(page) + delta;
-    if (target < 0 || target >= int(Page::Count) || Routes[target].section != section())
+    if (delta != -1 && delta != 1)
         return false;
+    const auto group = section();
+    const auto inGroup = [group](int index) {
+        return index >= 0 && index < int(Page::Count) && Routes[index].section == group;
+    };
+    int target = int(page) + delta;
+    if (!inGroup(target)) {
+        // At an edge, follow this section's contiguous routes to the opposite edge.
+        target = int(page);
+        while (inGroup(target - delta))
+            target -= delta;
+        if (target == int(page))
+            return false;
+    }
     open(Page(target));
     return true;
 }

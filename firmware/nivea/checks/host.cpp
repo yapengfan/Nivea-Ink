@@ -325,26 +325,37 @@ void geometry() {
 void navigation() {
     Navigation n;
     ProductData d;
+    GestureReader g;
     int seen = 0;
     for (int size : {4, 4, 5}) {
-        assert(!n.adjacent(-1));
-        for (int i = 0; i < size; ++i) {
-            assert(int(n.page) == seen++);
-            if (i + 1 < size)
-                assert(n.adjacent(1));
+        const auto group = n.section();
+        assert(int(n.page) == seen);
+        for (int step : {1, -1}) {
+            for (int i = 1; i <= size; ++i) {
+                // Finger left advances, finger right goes back, including at either edge.
+                assert(g.sample(1, 480, 270, 0).kind == GestureKind::None);
+                assert(g.sample(1, 480 - 150 * step, 275, 80).kind == GestureKind::None);
+                assert(interact(n, g.sample(0, 0, 0, 150), d));
+                assert(n.section() == group && int(n.page) == seen + (size + i * step) % size);
+                assert(!interact(n, g.sample(0, 0, 0, 160), d));
+            }
         }
-        assert(!n.adjacent(1));
+        assert(n.adjacent(-1) && int(n.page) == seen + size - 1);
+        seen += size;
         n.advanceSection();
     }
     assert(seen == 13 && n.page == Page::Overview);
+    std::puts("PASS 26 horizontal swipes, six wrap directions, single release and section button");
     n.open(Page::Calendar);
     assert(n.adjacent(1) && n.page == Page::Focus);
     assert(n.adjacent(-1) && n.page == Page::Calendar);
     assert(Routes[int(Page::GitHub)].section == Section::Work && Routes[int(Page::News)].section == Section::Life);
-    n.open(Page::GitHub); assert(!n.adjacent(1)); n.advanceSection(); assert(n.page == Page::Today);
-    n.open(Page::News); assert(!n.adjacent(1)); n.advanceSection(); assert(n.page == Page::Device);
-    n.open(Page::Overview);
-    GestureReader g;
+    n.open(Page::GitHub);
+    n.detail = 1;
+    n.detailIdSize = 3;
+    n.presentedList = true;
+    assert(interact(n, {GestureKind::Left, 300, 200}, d) && n.page == Page::Overview);
+    assert(n.detail == -1 && !n.detailIdSize && !n.presentedList);
     auto contact = [&](int a, int b, unsigned endTime, unsigned count = 1) {
         g.sample(1, 100, 100, 0);
         g.sample(count, a, b, 50);
@@ -375,6 +386,9 @@ void navigation() {
     d.record("Test event");
     assert(interact(n, {GestureKind::Tap, 100, 370}, d) && n.detail == 0);
     assert(interact(n, {GestureKind::Tap, 820, 145}, d) && n.detail == -1);
+    assert(interact(n, {GestureKind::Tap, 100, 370}, d) && n.detail == 0);
+    assert(interact(n, {GestureKind::Left, 300, 200}, d) && n.page == Page::Device && n.detail == -1);
+    assert(interact(n, {GestureKind::Right, 500, 200}, d) && n.page == Page::Maintenance && n.detail == -1);
 }
 void saveFrame(const std::string &path, const uint8_t *pixels) {
     std::ofstream pgm(path, std::ios::binary);
@@ -1142,6 +1156,9 @@ void newsPage(const char *folder, const char *sample) {
     d.news.count = 5;
     reconcileDetails(n, d);
     assert(n.scroll == 4);
+    assert(interact(n, {GestureKind::Left, 400, 320}, d) && n.page == Page::Today && n.scroll == 0);
+    assert(interact(n, {GestureKind::Right, 400, 320}, d) && n.page == Page::News && n.scroll == 0);
+    assert(interact(n, {GestureKind::Up, 400, 320}, d) && n.scroll == 4);
     assert(interact(n, {GestureKind::Right, 400, 320}, d) && n.page == Page::Focus);
     assert(interact(n, {GestureKind::Left, 400, 320}, d) && n.page == Page::News && n.scroll == 0);
     if (sample && folder) {
