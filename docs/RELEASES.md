@@ -1,5 +1,18 @@
 # 发布件与交付身份索引
 
+## V0.51 · 2026-12-27 · Overview 周额度自动适配
+
+[合并点 7a3b594](https://github.com/yapengfan/Nivea-Ink/commit/7a3b59460ddfd693a3765e914e11d61109a350ff) · [完整基线](baselines/Nivea-Ink-Project-Baseline-v0.51.md) · [实机验收与回退](verification/OVERVIEW-QUOTA-01-V0.51.md)
+
+`overview-quota-01` 的 `c85755d` 已部署。用户确认周额度与倒计时正常。五小时窗口有数据时保持双窗口布局。设备文字仍为 `UI-CLEAN-01`，请按下列镜像摘要区分版本。Android 0.2.1、Windows BLE Bridge 0.1.14 和 V1.0 协议保持不变。
+
+| 原始交付件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `H716-OVERVIEW-QUOTA-01-app.bin` | 5,842,448 | `6fff66f2c217ffb0a2b76970dbfb4c2dd013bd133653ad0e61fe35f9f6bd96ce` |
+| `OVERVIEW-QUOTA-01-firmware-source.zip` | 24,726,106 | `0b0547075205247d6e3f916b4861d6287781486c1437bdfcf1e92c1eee8274de` |
+
+本机 `Nivea-Ink-V0.51` 归档包含已部署固件及构建源码、主线源码快照、完整 app0 读回、V0.50 回退副本及校验清单。沿用既有测试和刷写记录。本次未新建公开二进制 Release。
+
 ## V0.50 · 2026-12-27 · UI 精简与 Android 五项独立直连
 
 [合并点 ba9bb6c](https://github.com/yapengfan/Nivea-Ink/commit/ba9bb6ca34cb0f405f8a02c6d6fb2104f31f0531) · [完整基线](baselines/Nivea-Ink-Project-Baseline-v0.50.md) · [设备验收与回退](verification/UI-CLEAN-01-DEVICE-01.md) · [Android 说明](../android/README.md)

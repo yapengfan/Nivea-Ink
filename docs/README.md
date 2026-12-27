@@ -18,12 +18,13 @@ Start here if you want to **use** Nivea Ink. Developer and maintainer material i
 
 ## Download status
 
-The public package below predates the V0.50 source baseline. Use the [automatic PM build](../firmware/auto-pm/README.md) for the current firmware.
+The public package below predates the V0.51 source baseline. Use the [automatic PM build](../firmware/auto-pm/README.md) for the current firmware.
 
 [Nivea Ink V0.45](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45) provides the source snapshot, Windows BLE Bridge ZIP and SHA-256 manifest. The validated H716 BIN contains local build paths and is archived privately. [Build instructions](BUILD_FROM_SOURCE.md) and [release identities](RELEASES.md) describe the application image.
 
 ## Project status
 
+- [V0.51](baselines/Nivea-Ink-Project-Baseline-v0.51.md) adapts Overview to weekly-only quota data. See [H716 acceptance, image hashes and V0.50 rollback](verification/OVERVIEW-QUOTA-01-V0.51.md).
 - [V0.50](baselines/Nivea-Ink-Project-Baseline-v0.50.md) covers [simplified footers](verification/UI-CLEAN-01.md), [five-source Android sync](../android/README.md) and [device verification and rollback](verification/UI-CLEAN-01-DEVICE-01.md). The six-source 0.2.0 prototype was superseded before installation.
 - [V0.49](baselines/Nivea-Ink-Project-Baseline-v0.49.md) covers all 13 pages, wraparound navigation and the original Android music companion. See [acceptance and rollback](verification/UI-NAV-ANDROID-V0.49.md).
 - [V0.48](baselines/Nivea-Ink-Project-Baseline-v0.48.md) tracks H716 `74e6ef9` on `main` at `16265f3`. Windows BLE Bridge 0.1.14 retains the GitHub startup retry change from `c144b2f`.

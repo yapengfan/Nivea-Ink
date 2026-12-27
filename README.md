@@ -6,7 +6,7 @@ Nivea Ink turns a 4.7-inch electronic-paper display into a quiet, always-visible
 
 This repository contains the H716 firmware, the Windows Bridge, an optional [Android companion](android/README.md), the JSON V1.0 data protocol, hardware assets, and user/developer documentation.
 
-> **[V0.50 baseline](docs/baselines/Nivea-Ink-Project-Baseline-v0.50.md)** · H716 `63eddfc` uses section dots across 13 pages. The [integrated device check](docs/verification/UI-CLEAN-01-DEVICE-01.md) covers Android 0.2.1, five direct sources and handover back to Windows. Recovery after actual battery depletion remains unverified.
+> **[V0.51 baseline](docs/baselines/Nivea-Ink-Project-Baseline-v0.51.md)** · H716 `c85755d` shows the weekly quota and reset countdown when the five-hour window is absent. See [device acceptance and rollback](docs/verification/OVERVIEW-QUOTA-01-V0.51.md) and [Android 0.2.1 five-source sync](docs/verification/UI-CLEAN-01-DEVICE-01.md). Recovery after actual battery depletion remains unverified.
 
 > **License:** Nivea Ink's original code and documentation are released under the MIT License (Copyright 2026 Yapeng Fan). Third-party components keep their own licenses; `firmware/LICENSE` (GPLv3) and third-party font/library terms are not relicensed by MIT. See [License status](docs/LICENSE-STATUS.md).
 
@@ -82,7 +82,7 @@ Detailed instructions: [Getting started](docs/GETTING_STARTED.md) · [Installati
 
 ## Downloads
 
-V0.50 is the current source baseline. See the [H716 automatic power management build](firmware/auto-pm/README.md). The public downloads below correspond to V0.45.
+V0.51 is the current source baseline. See the [H716 automatic power management build](firmware/auto-pm/README.md). The public downloads below correspond to V0.45.
 
 [Nivea Ink V0.45](https://github.com/yapengfan/Nivea-Ink/releases/tag/nivea-ink-v0.45) includes the accepted source snapshot (`Nivea-Ink-V0.45-source.zip`), the Windows deployment package (`Nivea-Ink-Windows-Bridge.zip`) and `SHA256SUMS.txt`. The original H716 binary contains local compiler paths and stays in the maintenance archive. [Release identities](docs/RELEASES.md) include the accepted image digest.
 
